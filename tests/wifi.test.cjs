@@ -10,7 +10,7 @@ test('Wi-Fi stays enabled by default until user explicitly changes radios',()=>{
   assert.deepEqual(wifi.desiredRadios(state,'on'),{});
   assert.deepEqual(state.radios,{'2.4ghz':true,'5.0ghz':true});
 });
-test('UniFi mode disables both radios only when explicitly requested',()=>{
+test('Disable both turns off both radios only when explicitly requested',()=>{
   const payload=wifi.updatePayload(sample(),'off');
   assert.deepEqual(payload,{revision,confirm:true,ssids:[],radios:{'2.4ghz':false,'5.0ghz':false},powers:{}});
 });

@@ -324,9 +324,9 @@ async function manageGatewayWifi(){
     const states=wifiControls.radioState(current);
     const label=states.map(x=>(x.band==='2.4ghz'?'2.4 GHz':'5 GHz')+': '+(x.enabled===null?'Unsupported':x.enabled?'On':'Off')).join('\n');
     const choice=await dialog.showMessageBox(window || undefined,{
-      type:'question',title:'Gateway Wi-Fi / UniFi mode',message:'Gateway Wi-Fi radio settings',
-      detail:label+'\n\nWi-Fi stays as configured until you explicitly apply a change. For UniFi access points, you can turn off both gateway radios while keeping Ethernet connected. This does not enable bridge mode.',
-      buttons:['Cancel','Enable both','Disable both (UniFi)','Toggle 2.4 GHz','Toggle 5 GHz'],defaultId:0,cancelId:0,noLink:true
+      type:'question',title:'Gateway Wi-Fi',message:'Gateway Wi-Fi radio settings',
+      detail:label+'\n\nWi-Fi stays as configured until you explicitly apply a change. You can turn off both gateway radios while keeping Ethernet connected. This does not enable bridge mode.',
+      buttons:['Cancel','Enable both','Disable both','Toggle 2.4 GHz','Toggle 5 GHz'],defaultId:0,cancelId:0,noLink:true
     });
     const mode=[null,'on','off','2.4ghz','5.0ghz'][choice.response];
     if(!mode)return;
@@ -337,7 +337,7 @@ async function manageGatewayWifi(){
     }
     const confirmation=await dialog.showMessageBox(window || undefined,{
       type:'warning',title:'Confirm gateway Wi-Fi change',message:'Apply changes to the gateway radios?',
-      detail:'Changing Wi-Fi can disconnect wireless clients. Verify your computer has Ethernet access through UniFi before disabling the gateway radios.\n\n'+Object.entries(payload.radios).map(([band,on])=>band+': '+(on?'Enable':'Disable')).join('\n'),
+      detail:'Changing Wi-Fi can disconnect wireless clients. Verify your computer has Ethernet or another network connection before disabling the gateway radios.\n\n'+Object.entries(payload.radios).map(([band,on])=>band+': '+(on?'Enable':'Disable')).join('\n'),
       buttons:['Cancel','Apply changes'],defaultId:0,cancelId:0,noLink:true
     });
     if(confirmation.response!==1)return;
@@ -438,7 +438,7 @@ function menuTemplate(){
     {type:'separator'},
     {label:'Desktop status monitoring',type:'checkbox',checked:monitorSettings.enabled,click:item=>changeMonitorSetting('enabled',item.checked)},
     {label:'View outage history…',enabled:connected,click:()=>viewOutageHistory()},
-    {label:'Gateway Wi-Fi / UniFi mode…',enabled:connected,click:()=>manageGatewayWifi()},
+    {label:'Gateway Wi-Fi…',enabled:connected,click:()=>manageGatewayWifi()},
     {type:'separator'},
     {label:'Settings…',accelerator:'CmdOrCtrl+,',click:openSettings},
     {label:'Check for Updates…',accelerator:'CmdOrCtrl+U',click:()=>checkForUpdates(true)},
