@@ -6,12 +6,16 @@ const {pathToFileURL}=require('node:url');
 const core=require('./core.cjs');
 const updates=require('./updates.cjs');
 const wifiControls=require('./wifi.cjs');
+const monitoring=require('./monitoring.cjs');
 const setupPath=path.join(__dirname,'setup.html');
 const setupURL=pathToFileURL(setupPath).href;
-let window,tray,prefsPath,prefs,backend=null,origin=null,token=null,partition=null,quitting=false,busy=false,pollBusy=false,lastOnline=null,logoutRequested=false;
+let window,tray,prefsPath,prefs,backend=null,origin=null,token=null,partition=null,quitting=false,busy=false,pollBusy=false,logoutRequested=false;
 let state={busy:false,message:'',error:false};
 let updateBusy=false,availableUpdate=null,downloadedUpdate=null;
 let updateSettingsPath=null,updateSettings={automaticChecks:true};
+let monitorSettingsPath,monitorSettings=monitoring.normalize(),monitorState=monitoring.emptyState();
+let monitorStatus={route:'Not connected',gateway:'Not connected'},pollTimer=null,monitorGeneration=0;
+let monitorSave=Promise.resolve(),historyBusy=false;
 const iconPath=path.join(__dirname,'../assets/icon.b64');
 let icon;
 
@@ -27,7 +31,7 @@ function validSender(event){
 }
 function secureAvailable(){try{return core.secureBackend(safeStorage,process.platform);}catch{return false;}}
 async function resetBackend(){
-  const old=backend;backend=null;origin=null;token=null;lastOnline=null;logoutRequested=false;
+  const old=backend;backend=null;origin=null;token=null;logoutRequested=false;resetMonitoring();
   if(partition) await partition.clearStorageData({storages:['cookies']}).catch(()=>{});
   await core.stopBackend(old);
 }
@@ -48,10 +52,11 @@ async function connect(gateway,password,remember){
     const [command,args]=backendCommand(gateway,data);
     const child=await core.startBackend(command,args,{cwd:data,onExit:proc=>{
       if(backend!==proc)return;
-      backend=null;origin=null;token=null;lastOnline=null;
+      backend=null;origin=null;token=null;resetMonitoring();
       if(!quitting){describe('The local monitor stopped. Reconnect to restart it.',true);setupOpen();}
     }});
     backend=child.proc;origin=child.origin;
+    if(monitorSettings.enabled)updateMonitorStatus({route:'Waiting for data',gateway:'Waiting for data'});
     describe('Verifying your gateway password…');
     token=await core.login(origin,password);
     await setSession(token);
@@ -73,7 +78,7 @@ async function connect(gateway,password,remember){
     await resetBackend();
     describe(error.message||'Connection failed.',true);
     throw error;
-  }finally{busy=false;describe(state.error?state.message:'',state.error);}
+  }finally{busy=false;describe(state.error?state.message:'',state.error);if(origin&&token)poll();}
 }
 async function setSession(value){
   await partition.cookies.set({url:origin,name:'mint_session',value,path:'/',httpOnly:true,sameSite:'strict'});
@@ -102,7 +107,7 @@ async function handleLoginPage(){
     await window.loadURL(origin+'/');
     describe();
   }catch{
-    token=null;
+    token=null;resetMonitoring();
     describe('Session expired. Sign in again to manage the gateway.',true);
     setupOpen(visible);
   }finally{busy=false;describe(state.message,state.error);}
@@ -212,10 +217,10 @@ async function manageGatewayWifi(){
     if(response.status!==200)throw new Error(response.status===403?'Gateway Wi-Fi management is not available for this connection.':'Unable to read gateway Wi-Fi settings (HTTP '+response.status+').');
     const current=JSON.parse(response.body);
     const states=wifiControls.radioState(current);
-    const label=states.map(x=>(x.band==='2.4ghz'?'2.4 GHz':'5 GHz')+': '+(x.enabled===null?'Unsupported':x.enabled?'On':'Off')).join('\\n');
+    const label=states.map(x=>(x.band==='2.4ghz'?'2.4 GHz':'5 GHz')+': '+(x.enabled===null?'Unsupported':x.enabled?'On':'Off')).join('\n');
     const choice=await dialog.showMessageBox(window || undefined,{
       type:'question',title:'Gateway Wi-Fi / UniFi mode',message:'Gateway Wi-Fi radio settings',
-      detail:label+'\\n\\nWi-Fi stays as configured until you explicitly apply a change. For UniFi access points, you can turn off both gateway radios while keeping Ethernet connected. This does not enable bridge mode.',
+      detail:label+'\n\nWi-Fi stays as configured until you explicitly apply a change. For UniFi access points, you can turn off both gateway radios while keeping Ethernet connected. This does not enable bridge mode.',
       buttons:['Cancel','Enable both','Disable both (UniFi)','Toggle 2.4 GHz','Toggle 5 GHz'],defaultId:0,cancelId:0,noLink:true
     });
     const mode=[null,'on','off','2.4ghz','5.0ghz'][choice.response];
@@ -227,7 +232,7 @@ async function manageGatewayWifi(){
     }
     const confirmation=await dialog.showMessageBox(window || undefined,{
       type:'warning',title:'Confirm gateway Wi-Fi change',message:'Apply changes to the gateway radios?',
-      detail:'Changing Wi-Fi can disconnect wireless clients. Verify your computer has Ethernet access through UniFi before disabling the gateway radios.\\n\\n'+Object.entries(payload.radios).map(([band,on])=>band+': '+(on?'Enable':'Disable')).join('\\n'),
+      detail:'Changing Wi-Fi can disconnect wireless clients. Verify your computer has Ethernet access through UniFi before disabling the gateway radios.\n\n'+Object.entries(payload.radios).map(([band,on])=>band+': '+(on?'Enable':'Disable')).join('\n'),
       buttons:['Cancel','Apply changes'],defaultId:0,cancelId:0,noLink:true
     });
     if(confirmation.response!==1)return;
@@ -243,9 +248,97 @@ async function manageGatewayWifi(){
     await dialog.showMessageBox(window || undefined,{type:'warning',message:'Gateway Wi-Fi settings unavailable',detail:error.message});
   }
 }
+function updateMonitorStatus(status){
+  if(status.route===monitorStatus.route&&status.gateway===monitorStatus.gateway)return;
+  monitorStatus=status;
+  refreshMenus();
+}
+function resetMonitoring(){
+  monitorGeneration++;
+  monitorState=monitoring.emptyState();
+  updateMonitorStatus({route:monitorSettings.enabled?'Not connected':'Paused',gateway:monitorSettings.enabled?'Not connected':'Paused'});
+}
+function scheduleMonitoring(){
+  clearInterval(pollTimer);
+  pollTimer=null;
+  if(monitorSettings.enabled&&!quitting){
+    pollTimer=setInterval(poll,monitorSettings.intervalSeconds*1000);
+    pollTimer.unref();
+  }
+}
+function changeMonitorSetting(key,value){
+  // Serialize atomic writes and apply only a successfully saved preference.
+  monitorSave=monitorSave.then(async()=>{
+    const updated=monitoring.normalize({...monitorSettings,[key]:value});
+    if(updated[key]===monitorSettings[key])return;
+    await core.writePrefs(monitorSettingsPath,updated);
+    monitorSettings=updated;
+    monitorGeneration++;
+    if(key==='enabled'){
+      monitorState=monitoring.emptyState();
+      const label=!updated.enabled?'Paused':origin&&token?'Waiting for data':'Not connected';
+      updateMonitorStatus({route:label,gateway:label});
+    }else if(['rsrpThreshold','sinrThreshold','signalAlerts'].includes(key)){
+      monitorState={...monitorState,lastTs:null,weak:{}};
+    }
+    scheduleMonitoring();refreshMenus();
+    if(monitorSettings.enabled)poll();
+  }).catch(async error=>{
+    refreshMenus();
+    await dialog.showMessageBox(window || undefined,{type:'warning',message:'Unable to save monitoring settings',detail:error.message});
+  });
+}
+function monitorOptions(key,format){
+  return monitoring.OPTIONS[key].map(value=>({label:format(value),type:'radio',checked:monitorSettings[key]===value,
+    click:()=>changeMonitorSetting(key,value)}));
+}
+function monitoringMenu(){
+  return [
+    {label:'Desktop status monitoring',type:'checkbox',checked:monitorSettings.enabled,click:item=>changeMonitorSetting('enabled',item.checked)},
+    {label:'Status refresh interval',submenu:monitorOptions('intervalSeconds',v=>v+' seconds')},
+    {label:'Internet outage / recovery notifications',type:'checkbox',checked:monitorSettings.outageAlerts,click:item=>changeMonitorSetting('outageAlerts',item.checked)},
+    {label:'Gateway weak signal notifications',type:'checkbox',checked:monitorSettings.signalAlerts,click:item=>changeMonitorSetting('signalAlerts',item.checked)},
+    {label:'RSRP threshold',submenu:monitorOptions('rsrpThreshold',v=>v+' dBm')},
+    {label:'SINR threshold',submenu:monitorOptions('sinrThreshold',v=>v+' dB')},
+    {label:'Notification cooldown',submenu:monitorOptions('cooldownMinutes',v=>v===0?'Off':v+' min')},
+    {type:'separator'},
+    {label:'View outage history…',click:()=>viewOutageHistory()}
+  ];
+}
+async function viewOutageHistory(){
+  if(historyBusy)return;
+  if(!origin||!token||busy){
+    await dialog.showMessageBox(window || undefined,{type:'info',message:'Connect to a gateway first',detail:'Sign in to view its stored outage history.'});
+    return;
+  }
+  historyBusy=true;
+  const currentOrigin=origin,currentToken=token;
+  try{
+    const headers={Cookie:'mint_session='+currentToken};
+    const [status,events]=await Promise.all([
+      core.localRequest(currentOrigin,'/api/v1/connections/mint/status',{headers,timeout:5000}),
+      core.localRequest(currentOrigin,'/api/v1/connections/mint/events?limit=1000',{headers,timeout:5000})
+    ]);
+    if(origin!==currentOrigin||token!==currentToken)return;
+    if(status.status!==200||events.status!==200)throw new Error('The monitor could not return history. Sign in again if your session expired.');
+    const summary=monitoring.historySummary(JSON.parse(status.body),JSON.parse(events.body).items);
+    const rows=summary.rows.map(e=>new Date(e.ts*1000).toLocaleString()+' — '+(e.kind==='outage'?'Probes offline':'Probes restored'));
+    const result=await dialog.showMessageBox(window || undefined,{type:'info',title:'Internet outage history',
+      message:'Computer internet probe history',detail:'24-hour sample uptime: '+summary.uptime+'\n\n'+
+        (rows.length?rows.join('\n'):'No outage or recovery events recorded.')+
+        '\n\nLast 20 outage / recovery events, from the latest 1,000 stored events. These reflect the computer’s outbound route, not exclusively the Mint gateway.',
+      buttons:['Close','Open dashboard'],defaultId:0,cancelId:0,noLink:true});
+    if(result.response===1)show();
+  }catch(error){
+    if(origin===currentOrigin&&token===currentToken)await dialog.showMessageBox(window || undefined,{type:'warning',message:'Outage history unavailable',detail:error.message});
+  }finally{historyBusy=false;}
+}
 function menuTemplate(){
   const actions=[
     {label:'Open Mint Internet',click:show},
+    {label:'Computer internet: '+monitorStatus.route,enabled:false},
+    {label:'Mint gateway: '+monitorStatus.gateway,enabled:false},
+    {label:'Monitoring and Notifications',submenu:monitoringMenu()},
     {label:'Change gateway / sign in',click:async()=>{if(!busy){await resetBackend();describe();setupOpen();}}},
     {label:'Forget saved password',click:()=>forget().catch(error=>describe(error.message,true))},
     {label:'Gateway Wi-Fi / UniFi mode…',click:()=>manageGatewayWifi()},
@@ -254,10 +347,10 @@ function menuTemplate(){
       updateSettings.automaticChecks=item.checked;
       try { await fs.writeFile(updateSettingsPath,JSON.stringify(updateSettings),{mode:0o600}); }
       catch(error) { await dialog.showMessageBox(window || undefined,{type:'warning',message:'Unable to save update preference',detail:error.message}); }
-      initTray();
+      refreshMenus();
     }},
     {label:'About Mint Internet Desktop',click:()=>dialog.showMessageBox(window || undefined,{
-      type:'info',title:'About Mint Internet Desktop',message:'Mint Internet Desktop',detail:'Version '+app.getVersion()+'\\nUpdates are distributed through GitHub Releases.'
+      type:'info',title:'About Mint Internet Desktop',message:'Mint Internet Desktop',detail:'Version '+app.getVersion()+'\nUpdates are distributed through GitHub Releases.'
     })},
   ];
   if(['win32','darwin'].includes(process.platform)&&app.isPackaged)actions.push({label:'Start when I sign in',type:'checkbox',
@@ -265,33 +358,46 @@ function menuTemplate(){
   actions.push({type:'separator'},{label:'Quit Mint Internet',click:()=>app.quit()});
   return actions;
 }
+function refreshMenus(){
+  if(tray){
+    try{
+      tray.setToolTip('Mint Internet — Computer: '+monitorStatus.route+' | Gateway: '+monitorStatus.gateway);
+      tray.setContextMenu(Menu.buildFromTemplate(menuTemplate()));
+    }catch{try{tray.destroy();}catch{}tray=null;}
+  }
+  Menu.setApplicationMenu(Menu.buildFromTemplate([{label:'Mint Internet',submenu:menuTemplate()},{role:'editMenu'},{role:'viewMenu',submenu:[{role:'reload'},{role:'resetZoom'},{role:'zoomIn'},{role:'zoomOut'}]}]));
+}
 function initTray(){
   try{
     tray=new Tray(icon.resize({width:22,height:22}));
-    tray.setToolTip('Mint Internet Desktop');
-    tray.setContextMenu(Menu.buildFromTemplate(menuTemplate()));
     tray.on('click',show);
   }catch{tray=null;}
-  Menu.setApplicationMenu(Menu.buildFromTemplate([{label:'Mint Internet',submenu:menuTemplate()},{role:'editMenu'},{role:'viewMenu',submenu:[{role:'reload'},{role:'resetZoom'},{role:'zoomIn'},{role:'zoomOut'}]}]));
+  refreshMenus();
 }
 async function poll(){
-  if(!origin||!token||pollBusy||busy)return;
+  if(!monitorSettings.enabled||!origin||!token||pollBusy||busy||quitting)return;
   pollBusy=true;
-  const currentOrigin=origin;
+  const currentOrigin=origin,currentToken=token,generation=monitorGeneration;
+  const isCurrent=()=>origin===currentOrigin&&token===currentToken&&monitorGeneration===generation&&!quitting;
   try{
-    const r=await core.localRequest(currentOrigin,'/api/v1/connections/mint/status',{headers:{Cookie:'mint_session='+token},timeout:5000});
-    if(r.status===401&&origin===currentOrigin){await handleLoginPage();return;}
-    if(r.status!==200)return;
-    const data=JSON.parse(r.body);
-    if(origin!==currentOrigin||data.stale||typeof data.latest?.online!=='boolean')return;
-    const online=data.latest.online;
-    tray?.setToolTip('Mint Internet — '+(online?'Online':'Offline'));
-    if(lastOnline!==null&&online!==lastOnline&&Notification.isSupported())new Notification({
-      title:online?'Internet connection restored':'Internet connection unavailable',
-      body:online?'Mint Internet probes are responding again.':'The monitor cannot reach its internet probe targets.'
-    }).show();
-    lastOnline=online;
-  }catch{}finally{pollBusy=false;}
+    const r=await core.localRequest(currentOrigin,'/api/v1/connections/mint/status',{headers:{Cookie:'mint_session='+currentToken},timeout:5000});
+    if(!isCurrent())return;
+    if(r.status===401){
+      updateMonitorStatus({route:'Unknown',gateway:'Unknown'});
+      await handleLoginPage();return;
+    }
+    if(r.status!==200)throw new Error('Status unavailable');
+    const result=monitoring.evaluate(monitorState,JSON.parse(r.body),monitorSettings);
+    monitorState=result.state;
+    updateMonitorStatus(result.status);
+    if(Notification.isSupported()){
+      for(const alert of result.alerts){
+        try{new Notification({title:alert.title,body:alert.body}).show();}catch{/* OS notifications may be unavailable. */}
+      }
+    }
+  }catch{
+    if(isCurrent())updateMonitorStatus({route:'Unknown',gateway:'Unknown'});
+  }finally{pollBusy=false;}
 }
 function installIPC(){
   const handle=(name,fn)=>ipcMain.handle('desktop:'+name,(event,...args)=>{
@@ -310,7 +416,7 @@ else{
   app.on('window-all-closed',()=>{if(!tray)app.quit();});
   app.on('before-quit',event=>{
     if(quitting)return;
-    event.preventDefault();quitting=true;
+    event.preventDefault();quitting=true;clearInterval(pollTimer);
     resetBackend().finally(()=>app.quit());
   });
   app.whenReady().then(async()=>{
@@ -323,6 +429,10 @@ else{
       const saved=JSON.parse(await fs.readFile(updateSettingsPath,'utf8'));
       updateSettings.automaticChecks=saved.automaticChecks!==false;
     } catch { updateSettings.automaticChecks=true; }
+    monitorSettingsPath=path.join(dir,'monitor-settings.json');
+    try{monitorSettings=monitoring.normalize(JSON.parse(await fs.readFile(monitorSettingsPath,'utf8')));}
+    catch{monitorSettings=monitoring.normalize();}
+    if(!monitorSettings.enabled)monitorStatus={route:'Paused',gateway:'Paused'};
     partition=session.fromPartition('mint-desktop');
     await partition.setProxy({mode:'direct'});
     partition.setPermissionRequestHandler((_wc,_permission,callback)=>callback(false));
@@ -341,7 +451,7 @@ else{
       if(origin&&details.url===origin+'/api/v1/auth/logout'&&details.method==='POST'&&details.statusCode===200)logoutRequested=true;
     });
     installIPC();createWindow();initTray();
-    const interval=setInterval(poll,30000);interval.unref();
+    scheduleMonitoring();
     setTimeout(()=>checkForUpdates(false),12000).unref();
     if(prefs.secret&&secureAvailable()){
       try{
