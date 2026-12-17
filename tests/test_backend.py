@@ -1,3 +1,4 @@
+from contextlib import closing
 import http.client
 import http.server
 import json
@@ -67,7 +68,9 @@ class DesktopBackendTests(unittest.TestCase):
                     self.assertIn("percent",monitor_status["uptime_24h"])
                     self.assertIn("samples",monitor_status["uptime_24h"])
                     # Seed persisted events to exercise the exact desktop history endpoint.
-                    with sqlite3.connect(Path(temp)/"monitor.sqlite3") as db:
+                    # sqlite3's own context manager only commits; close explicitly so
+                    # Windows can delete the temporary directory afterwards.
+                    with closing(sqlite3.connect(Path(temp)/"monitor.sqlite3")) as db, db:
                         db.execute("INSERT INTO events(connection,ts,kind,message) VALUES(?,?,?,?)",
                                    ("mint",1,"outage","Test outage"))
                         db.execute("INSERT INTO events(connection,ts,kind,message) VALUES(?,?,?,?)",
