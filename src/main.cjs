@@ -540,7 +540,7 @@ async function smokeCheck(file){
     const backendFile=path.join(process.resourcesPath,'mint-backend',process.platform==='win32'?'mint-backend.exe':'mint-backend');
     await fs.access(backendFile);
     if(!setup||shown!==app.getVersion())throw new Error('User interface did not load.');
-    await fs.writeFile(file,JSON.stringify({ok:true,version:app.getVersion(),packaged:app.isPackaged,userData:app.getPath('userData')}),{flag:'wx'});
+    await fs.writeFile(file,JSON.stringify({ok:true,version:app.getVersion(),packaged:app.isPackaged,name:app.getName(),userData:app.getPath('userData')}),{flag:'wx'});
     clearTimeout(deadline);app.quit();
   }catch(error){console.error(error);app.exit(1);}
 }

@@ -40,7 +40,7 @@ async function launch(saved){
   const image={resize:()=>image,toBitmap:()=>Buffer.alloc(22*22*4),toPNG:()=>Buffer.alloc(8)};
   const electron={
     app:Object.assign(app,{isPackaged:false,requestSingleInstanceLock:()=>true,whenReady:()=>Promise.resolve(),isReady:()=>true,
-      getPath:()=>dir,getVersion:()=>'0.0.9',setAppUserModelId(){},quit:()=>{quits++;}}),
+      getPath:()=>dir,getName:()=>'mint-internet-desktop',getVersion:()=>'0.0.9',setAppUserModelId(){},quit:()=>{quits++;}}),
     BrowserWindow:Window,
     Menu:{buildFromTemplate:t=>t,setApplicationMenu:t=>{menu=t;}},
     Tray:class extends EventEmitter{setImage(){}setToolTip(){}setContextMenu(){}},
