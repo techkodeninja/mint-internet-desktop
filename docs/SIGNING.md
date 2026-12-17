@@ -2,6 +2,8 @@
 
 **No release is signed with a publisher certificate or notarized.** macOS builds carry an ad-hoc signature only, which keeps the bundle internally consistent (required on Apple Silicon) but identifies nobody. None of the steps below has been exercised.
 
+**Before adding any certificate**, remove `CSC_FOR_PULL_REQUEST` from the workflow so pull request builds can never sign with it.
+
 ## Windows
 1. Obtain a code-signing certificate, or a cloud signing service that electron-builder supports.
 2. Add repository secrets and expose them to the build step as `CSC_LINK` (base64 certificate) and `CSC_KEY_PASSWORD`, only for tag builds.
