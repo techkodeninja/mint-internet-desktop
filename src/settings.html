@@ -1,0 +1,59 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'self'; script-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'">
+  <title>Settings — Mint Internet Desktop</title>
+  <link rel="stylesheet" href="settings.css">
+  <script defer src="settings.js"></script>
+</head>
+<body>
+  <nav aria-label="Settings sections">
+    <h1>Settings</h1>
+    <div role="tablist" aria-orientation="vertical">
+      <button role="tab" id="tab-general" aria-controls="general" aria-selected="true">General</button>
+      <button role="tab" id="tab-monitoring" aria-controls="monitoring" aria-selected="false" tabindex="-1">Monitoring</button>
+      <button role="tab" id="tab-notifications" aria-controls="notifications" aria-selected="false" tabindex="-1">Notifications</button>
+      <button role="tab" id="tab-updates" aria-controls="updates" aria-selected="false" tabindex="-1">Updates</button>
+    </div>
+  </nav>
+  <main>
+    <p id="status" role="status" aria-live="polite">Loading settings…</p>
+    <section role="tabpanel" id="general" aria-labelledby="tab-general">
+      <h2>General</h2>
+      <label class="row">Appearance
+        <select data-section="general" data-key="theme"><option value="system">Use system setting</option><option value="light">Light</option><option value="dark">Dark</option></select>
+      </label>
+      <label class="check"><input type="checkbox" data-section="general" data-key="closeToTray"> Keep running in the tray when the window is closed</label>
+      <label class="check"><input type="checkbox" data-section="general" data-key="minimizeToTray"> Minimize to the tray</label>
+      <label class="check"><input type="checkbox" data-section="general" data-key="startMinimized"> Start minimized</label>
+      <label class="check"><input type="checkbox" data-section="general" data-key="launchAtStartup"> Launch at system startup</label>
+      <p class="hint" id="startup-hint" hidden>Launch at startup is available in installed builds only.</p>
+      <p class="hint" id="tray-hint" hidden>No system tray is available, so closing the window quits and minimizing uses the taskbar.</p>
+      <button type="button" data-action="reconnect">Reconnect to gateway</button>
+    </section>
+    <section role="tabpanel" id="monitoring" aria-labelledby="tab-monitoring" hidden>
+      <h2>Monitoring</h2>
+      <label class="check"><input type="checkbox" data-section="monitoring" data-key="enabled"> Desktop status monitoring</label>
+      <label class="row">Status refresh interval <select data-section="monitoring" data-key="intervalSeconds" data-unit=" seconds"></select></label>
+      <button type="button" data-action="history">View outage history…</button>
+    </section>
+    <section role="tabpanel" id="notifications" aria-labelledby="tab-notifications" hidden>
+      <h2>Notifications</h2>
+      <label class="check"><input type="checkbox" data-section="monitoring" data-key="outageAlerts"> Internet outage and recovery</label>
+      <label class="check"><input type="checkbox" data-section="monitoring" data-key="signalAlerts"> Weak gateway signal</label>
+      <label class="row">RSRP threshold <select data-section="monitoring" data-key="rsrpThreshold" data-unit=" dBm"></select></label>
+      <label class="row">SINR threshold <select data-section="monitoring" data-key="sinrThreshold" data-unit=" dB"></select></label>
+      <label class="row">Notification cooldown <select data-section="monitoring" data-key="cooldownMinutes" data-unit=" minutes"></select></label>
+      <p class="hint">Alerts need desktop status monitoring and operating system notification permission.</p>
+    </section>
+    <section role="tabpanel" id="updates" aria-labelledby="tab-updates" hidden>
+      <h2>Updates</h2>
+      <p>Installed version <strong id="version"></strong></p>
+      <label class="check"><input type="checkbox" data-section="updates" data-key="automaticChecks"> Automatically check for updates</label>
+      <button type="button" data-action="checkUpdates">Check for updates…</button>
+    </section>
+  </main>
+</body>
+</html>

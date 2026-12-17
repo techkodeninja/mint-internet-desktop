@@ -1,4 +1,4 @@
-:root{color-scheme:dark;font-family:Inter,"Segoe UI",system-ui,sans-serif;--bg:#0d1815;--panel:#152420;--line:#2b4037;--fg:#ecf5f0;--muted:#a5b9b0;--mint:#66dfb4}
+:root{color-scheme:light dark;font-family:Inter,"Segoe UI",system-ui,sans-serif;--bg:#0d1815;--panel:#152420;--line:#2b4037;--fg:#ecf5f0;--muted:#a5b9b0;--mint:#66dfb4}
 *{box-sizing:border-box}
 body{margin:0;min-height:100vh;display:grid;place-items:center;background:radial-gradient(ellipse at 14% 7%,#1b332a,var(--bg) 64%);color:var(--fg);padding:32px}
 main{width:min(1040px,100%);min-height:552px;display:grid;grid-template-columns:1fr 1fr;border:1px solid var(--line);border-radius:24px;overflow:hidden;box-shadow:0 20px 100px #0004}
@@ -25,3 +25,18 @@ button:disabled{opacity:.48;cursor:not-allowed}.secondary{background:#263c32;col
 [hidden]{display:none!important}
 @media(max-width:850px){body{padding:20px}.welcome,.signin{padding:30px}.welcome h1{font-size:40px}.network-art{margin:0}.brand{font-size:15px}}
 @media(max-width:650px){main{grid-template-columns:1fr}.welcome{gap:18px}.network-art,.local{display:none}.welcome h1{font-size:30px}.welcome-copy p{display:none}.signin{padding:28px}}
+button:focus-visible,input:focus-visible{outline:2px solid var(--mint);outline-offset:2px}
+.primary.loading::after{content:"";display:inline-block;width:12px;height:12px;margin-left:8px;vertical-align:-1px;border:2px solid currentColor;border-right-color:transparent;border-radius:50%;animation:spin .8s linear infinite}
+@keyframes spin{to{transform:rotate(360deg)}}
+@media(prefers-reduced-motion:reduce){.primary.loading::after{animation:none}button{transition:none}}
+@media(prefers-color-scheme:light){
+  :root{--bg:#f1f7f4;--panel:#fff;--line:#c9ded2;--fg:#18352b;--muted:#526d61;--mint:#08794f}
+  body{background:var(--bg)}
+  .welcome{background:linear-gradient(150deg,#dcf3e4,#edf8f1)}
+  .welcome-copy p{color:var(--muted)}label{color:var(--fg)}.local{color:var(--muted)}
+  input[type=text],input[type=password]{background:#fff}
+  .secondary{background:#e8f3ed}.secondary:hover{background:#d2e8da}
+  .primary{color:#fff}.primary:hover{background:#066440}
+  .mark i{background:#fff}
+  #status{background:#dcf2e6}#status.error{color:#a32336;background:#fbe4e6}
+}

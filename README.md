@@ -20,17 +20,41 @@ Download the matching workflow artifact after the build succeeds, or use the ins
 
 **Gateway Wi-Fi:** In the dashboard's management controls, load the current Wi-Fi configuration to view and optionally change the 2.4 GHz and 5 GHz radio states. Wi-Fi is not automatically disabled or enabled by Mint Internet Desktop; the gateway's existing state is preserved unless you explicitly change it and confirm. This lets you disable the gateway radios when using UniFi access points while retaining Ethernet connectivity, subject to gateway firmware support.
 
-The existing dashboard opens inside the desktop window. It includes signal and connection history, diagnostics, Wi-Fi/SSID and radio power controls, gateway management, and manual/scheduled Ookla speed tests (subject to the gateway firmware, platform and Ookla consent). When the platform supports a system tray icon, closing the window keeps the monitor running. The tray or app menu can reopen the dashboard, change gateways, forget saved passwords, or quit completely. Native notifications report changes in computer internet probe status, with optional gateway signal alerts. Packaged Windows and macOS builds also offer an opt-in startup menu item.
+The existing dashboard opens inside the desktop window. It includes signal and connection history, diagnostics, Wi-Fi/SSID and radio power controls, gateway management, and manual/scheduled Ookla speed tests (subject to the gateway firmware, platform and Ookla consent). By default, when the platform supports a system tray icon, closing the window keeps the monitor running. The tray or app menu can reopen the dashboard, change gateways, forget saved passwords, or quit completely. Native notifications report changes in computer internet probe status, with optional gateway signal alerts.
 
 ## Monitoring & notifications (v0.0.7)
 
-Open **Monitoring and Notifications** in the tray or application menu. The two status lines distinguish internet probes over the computer's outbound route from Mint gateway telemetry, including on UniFi WAN failover. A gateway can be unavailable while the computer remains online. Unknown or stale samples are not treated as outages.
+Open **Settings** (Ctrl/Cmd+,) from the tray or application menu; the **Monitoring** and **Notifications** sections hold these options. The two status lines distinguish internet probes over the computer's outbound route from Mint gateway telemetry, including on UniFi WAN failover. A gateway can be unavailable while the computer remains online. Unknown or stale samples are not treated as outages.
 
 - Desktop status monitoring is enabled by default, with a 30-second refresh. Choose 15, 30, 60 or 120 seconds, or turn it off to pause desktop status checks and alerts. The existing Python backend continues collecting history and serving the dashboard; this setting does not alter its probe schedule.
 - Internet outage and recovery notifications are enabled by default. Weak-signal notifications are opt-in, based on available 5G and 4G RSRP and SINR readings. Choose RSRP and SINR thresholds (defaults: -110 dBm and 0 dB); readings strictly below either threshold are considered weak. Missing measurements do not themselves trigger alerts.
 - Set a cooldown from off to 60 minutes (default: 5 minutes). Each alert type/band has its own cooldown, and alerts fire on transitions rather than every refresh. The first fresh internet sample establishes a baseline. Cooldowns are in memory for the active desktop session.
 - **View outage history…** displays 24-hour sample uptime and the latest 20 outage/recovery events found among the most recent 1,000 stored events. The dashboard provides its own event list and signal history charts. History is collected by the backend, persisted locally per gateway, and unchanged by desktop notification preferences.
 - Preferences are saved locally and restored on relaunch. Native notifications depend on OS support and notification permissions.
+
+## Desktop experience (v0.0.8)
+
+**Settings** has four sections:
+
+- **General:** appearance (dark by default, light, or system), close to tray (on by default), minimize to tray, start minimized, launch at system startup, and reconnect. The appearance choice also applies to the dashboard and takes precedence over the dashboard's own theme button after a reload.
+- **Monitoring:** turn desktop status checks on or off, set the refresh interval, and view outage history.
+- **Notifications:** outage and weak-signal alerts, thresholds and cooldown.
+- **Updates:** installed version, automatic checks and a manual check.
+
+The tray icon carries a status dot: green (online), amber (weak or unavailable gateway telemetry), red (computer internet offline) or grey (paused, waiting or not connected). The menu repeats this in words. The window's size and position are restored if still on a connected screen (some Wayland desktops ignore position).
+
+| Shortcut (Ctrl on Windows/Linux, Cmd on macOS) | Action |
+| --- | --- |
+| Ctrl/Cmd+, | Settings |
+| Ctrl/Cmd+D | Open the main window |
+| Ctrl/Cmd+Shift+R | Reconnect |
+| Ctrl/Cmd+U | Check for updates |
+| Ctrl/Cmd+W | Close window |
+| Ctrl/Cmd+Q | Quit |
+
+Shortcuts work while an app window is focused; they are not global hotkeys.
+
+**Platform notes:** Launch at startup is offered in installed builds only. On Linux it writes `~/.config/autostart/mint-internet-desktop.desktop`, pointing at the AppImage; if you move or update the AppImage, open it once to repoint the entry. Turn the option off before removing the app. Unsigned macOS builds may be refused a login item, in which case the app says so. Some Linux desktops (for example GNOME without an AppIndicator extension) do not display tray icons; if the window seems to disappear, launch the app again, or turn off the tray options.
 
 ## Local data and security
 
