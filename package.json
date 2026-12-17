@@ -1,6 +1,6 @@
 {
   "name": "mint-internet-desktop",
-  "version": "0.0.4",
+  "version": "0.0.5",
   "private": true,
   "description": "Desktop monitor and management application for Mint/T-Mobile home internet gateways",
   "author": "Benjamin Lu",
