@@ -3,6 +3,7 @@ import json
 import logging
 import os
 from pathlib import Path
+import socketserver
 import sys
 import threading
 from http.server import ThreadingHTTPServer
@@ -17,6 +18,13 @@ from mintmonitor.monitor import Monitor
 from mintmonitor.server import handler_factory
 from mintmonitor.storage import Storage
 from portable import install
+
+class LoopbackServer(ThreadingHTTPServer):
+    # HTTPServer.server_bind does a reverse DNS lookup for its own name, which can
+    # block for over 30 seconds on macOS. A loopback-only server never needs it.
+    def server_bind(self):
+        socketserver.TCPServer.server_bind(self)
+        self.server_name,self.server_port=self.server_address[:2]
 
 def main():
     if len(sys.argv)!=3:
@@ -50,7 +58,7 @@ def main():
     install()
     storage=Storage(settings.db)
     monitor=Monitor(settings,storage)
-    with ThreadingHTTPServer(("127.0.0.1",0),handler_factory(settings,storage,monitor)) as server:
+    with LoopbackServer(("127.0.0.1",0),handler_factory(settings,storage,monitor)) as server:
         def watch_parent():
             try:
                 sys.stdin.buffer.read()

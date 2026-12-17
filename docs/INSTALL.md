@@ -3,7 +3,7 @@
 Download from [GitHub Releases](https://github.com/techkodeninja/mint-internet-desktop/releases). The installers carry **no publisher signature** (see [SIGNING.md](SIGNING.md)).
 
 ## Verify the download
-Releases from v0.0.9 include `SHA256SUMS.txt`.
+Releases from v0.1.0 include `SHA256SUMS.txt`.
 
 - Linux: `sha256sum -c SHA256SUMS.txt --ignore-missing`
 - macOS: `shasum -a 256 -c SHA256SUMS.txt --ignore-missing`
@@ -25,7 +25,7 @@ For an AppImage, **Settings → General → Show in the applications menu** adds
 ## Upgrade
 Quit the app from the tray menu, then install the new version over the old one. For an AppImage, replace the file and open the new one once so the startup and menu entries point to it. Settings and history are kept.
 
-Linux AppImage users on v0.0.5–v0.0.8: those versions cannot find the old download name. They can find v0.0.9 and later.
+Linux AppImage users on v0.0.5–v0.0.8: those versions cannot find the old download name. They can find v0.1.0 and later.
 
 ## Uninstall
 1. In **Settings → General**, turn off **Launch at system startup** and, for an AppImage, **Show in the applications menu**.
