@@ -1,30 +1,37 @@
 # Mint Internet Desktop
 
-A native Electron companion to [Mint Internet](https://github.com/techkodeninja/mint-internet) for Windows, macOS, and Linux. It launches the existing Python monitor privately on your own computer and reuses its dashboard, with no second password and no Docker requirement.
+A native Electron companion to [Mint Internet](https://github.com/techkodeninja/mint-internet) for Windows, macOS, and Linux. It launches the existing Python monitor privately on your own computer and reuses its dashboard, with no second password. The monitor is written in Python and comes bundled in the installers, so you don't need to install Python, Node.js or Docker.
 
-## Getting started
+## Download
 
-Installers are produced by the **Desktop builds** GitHub Actions workflow:
+Get the latest installer from the [Releases page](https://github.com/techkodeninja/mint-internet-desktop/releases/latest):
+
 - Windows x64: NSIS installer (.exe)
-- macOS: Apple silicon and Intel (.dmg)
-- Linux x64: AppImage, DEB and RPM
+- macOS: Apple silicon (arm64) or Intel (x64) .dmg
+- Linux x64: AppImage, DEB or RPM
+
+Each release includes `SHA256SUMS.txt` for checking your download. Builds have no publisher signature and are not notarized, so your operating system may show a publisher or security warning. Only use installers from this repository. Linux AppImage may need your distribution's FUSE support.
 
 Guides: [install, upgrade and uninstall](docs/INSTALL.md) · [troubleshooting](docs/TROUBLESHOOTING.md) · [signing status](docs/SIGNING.md) · [distribution](docs/DISTRIBUTION.md) · [security review](docs/SECURITY-REVIEW.md) · [release checklist](docs/RELEASE-CHECKLIST.md)
 
-Download the matching workflow artifact after the build succeeds, or use the installers attached to a tagged GitHub Release. Builds have no publisher signature and are not notarized; operating systems may show publisher or security warnings. Verify that the installer came from this repository. A packaged installer bundles the Python runtime. You do not need to install Node.js, Docker, or Python to use it. Linux AppImage may need the distribution's FUSE support.
+## Getting started
 
 1. Open Mint Internet Desktop.
 2. Enter the configured private gateway IPv4 address (default `192.168.12.1`). **Check** probes only that address for the TMI signal API.
 3. Enter your **gateway admin password**, not your Wi-Fi password. No separate dashboard password or environment variables.
 4. Optionally choose **Remember password on this device**, then connect. The application will try to reconnect at the next launch if it can decrypt the saved password.
 
-**Desktop Wi-Fi controls (v0.0.6):** From the tray or app menu, choose **Gateway Wi-Fi…** after signing in. It reads current 2.4 GHz and 5 GHz radio states, offers **Enable both**, **Disable both**, or a per-band toggle, requires confirmation, and verifies the gateway readback. Nothing is changed automatically: on first use, Wi-Fi remains in the gateway's existing (normally enabled) state. Unsupported firmware reports an error instead of forcing a change. Keep an Ethernet route to the gateway before disabling radios; this does not enable bridge mode or bypass double NAT.
+## Gateway Wi-Fi
 
-**Gateway Wi-Fi:** In the dashboard's management controls, load the current Wi-Fi configuration to view and optionally change the 2.4 GHz and 5 GHz radio states. Wi-Fi is not automatically disabled or enabled by Mint Internet Desktop; the gateway's existing state is preserved unless you explicitly change it and confirm.
+After signing in, choose **Gateway Wi-Fi…** from the tray or app menu. It shows the current 2.4 GHz and 5 GHz radio states and offers **Enable both**, **Disable both** or a per-band toggle. Each change needs your confirmation and is checked by reading the gateway back. The dashboard's management controls can change the radios too.
+
+Nothing is changed automatically: the gateway's existing Wi-Fi state is kept. Unsupported firmware reports an error instead of forcing a change. Keep an Ethernet route to the gateway before disabling radios; this does not enable bridge mode or bypass double NAT.
+
+## Dashboard and tray
 
 The existing dashboard opens inside the desktop window. It includes signal and connection history, diagnostics, Wi-Fi/SSID and radio power controls, gateway management, and manual/scheduled Ookla speed tests (subject to the gateway firmware, platform and Ookla consent). By default, when the platform supports a system tray icon, closing the window keeps the monitor running. The tray or app menu can reopen the dashboard, change gateways, forget saved passwords, or quit completely. Native notifications report changes in computer internet probe status, with optional gateway signal alerts.
 
-## Monitoring & notifications (v0.0.7)
+## Monitoring and notifications
 
 Open **Settings** (Ctrl/Cmd+,) from the tray or application menu; the **Monitoring** and **Notifications** sections hold these options. The two status lines distinguish internet probes over the computer's outbound route from Mint gateway telemetry. A gateway can be unavailable while the computer remains online. Unknown or stale samples are not treated as outages.
 
@@ -34,7 +41,7 @@ Open **Settings** (Ctrl/Cmd+,) from the tray or application menu; the **Monitori
 - **View outage history…** displays 24-hour sample uptime and the latest 20 outage/recovery events found among the most recent 1,000 stored events. The dashboard provides its own event list and signal history charts. History is collected by the backend, persisted locally per gateway, and unchanged by desktop notification preferences.
 - Preferences are saved locally and restored on relaunch. Native notifications depend on OS support and notification permissions.
 
-## Desktop experience (v0.0.8)
+## Settings, tray and shortcuts
 
 **Settings** has four sections:
 
@@ -57,6 +64,10 @@ The tray icon carries a status dot: green (online), amber (weak or unavailable g
 Shortcuts work while an app window is focused; they are not global hotkeys.
 
 **Platform notes:** Launch at startup is offered in installed builds only. On Linux it writes `~/.config/autostart/mint-internet-desktop.desktop`, pointing at the AppImage; if you move or update the AppImage, open it once to repoint the entry. Turn the option off before removing the app. Unsigned macOS builds may be refused a login item, in which case the app says so. Some Linux desktops (for example GNOME without an AppIndicator extension) do not display tray icons; if the window seems to disappear, launch the app again, or turn off the tray options.
+
+## Using it away from home
+
+Connect to your home network over your own VPN (such as WireGuard), then enter the gateway address as usual. The VPN must route the gateway's subnet (usually `192.168.12.0/24`), and the network you are visiting must not use the same one. Do not expose the gateway to the internet. Gateway signal readings come from home, while the computer's internet status describes the connection where you are.
 
 ## Local data and security
 
