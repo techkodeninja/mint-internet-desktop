@@ -1,8 +1,10 @@
+from contextlib import closing
 import http.client
 import http.server
 import json
 import os
 from pathlib import Path
+import sqlite3
 import subprocess
 import sys
 import tempfile
@@ -59,7 +61,25 @@ class DesktopBackendTests(unittest.TestCase):
                     self.assertEqual(status,200)
                     cookie=cookie.split(";")[0]
                     self.assertEqual(json.loads(request("/api/v1/settings",cookie=cookie)[1])["auth_mode"],"gateway")
-                    self.assertTrue(json.loads(request("/api/v1/connections/mint/status",cookie=cookie)[1])["management_enabled"])
+                    monitor_status=json.loads(request("/api/v1/connections/mint/status",cookie=cookie)[1])
+                    self.assertTrue(monitor_status["management_enabled"])
+                    self.assertIn("stale",monitor_status)
+                    self.assertIn("latest",monitor_status)
+                    self.assertIn("percent",monitor_status["uptime_24h"])
+                    self.assertIn("samples",monitor_status["uptime_24h"])
+                    # Seed persisted events to exercise the exact desktop history endpoint.
+                    # sqlite3's own context manager only commits; close explicitly so
+                    # Windows can delete the temporary directory afterwards.
+                    with closing(sqlite3.connect(Path(temp)/"monitor.sqlite3")) as db, db:
+                        db.execute("INSERT INTO events(connection,ts,kind,message) VALUES(?,?,?,?)",
+                                   ("mint",1,"outage","Test outage"))
+                        db.execute("INSERT INTO events(connection,ts,kind,message) VALUES(?,?,?,?)",
+                                   ("mint",2,"recovered","Test recovery"))
+                    event_route="/api/v1/connections/mint/events?limit=1000"
+                    self.assertEqual(request(event_route)[0],401)
+                    events=json.loads(request(event_route,cookie=cookie)[1])["items"]
+                    self.assertIn({"ts":1,"kind":"outage","message":"Test outage"},events)
+                    self.assertIn({"ts":2,"kind":"recovered","message":"Test recovery"},events)
                     self.assertEqual(request("/api/v1/connections/mint/wifi",cookie=cookie)[0],200)
                     self.assertFalse((Path(temp)/"credentials.json").exists())
                     self.assertEqual(request("/api/v1/auth/logout",{},cookie)[0],200)
