@@ -4,6 +4,7 @@ const fs = require('node:fs');
 const fsp = require('node:fs/promises');
 const os = require('node:os');
 const path = require('node:path');
+const crypto = require('node:crypto');
 const {pipeline} = require('node:stream/promises');
 
 const API = 'https://api.github.com/repos/techkodeninja/mint-internet-desktop/releases/latest';
@@ -17,14 +18,46 @@ function newer(remote, local) {
   for (let i=0;i<3;i++) { if(a[i]!==b[i]) return a[i]>b[i]; }
   return false;
 }
-function selectAsset(assets, platform=process.platform, arch=process.arch) {
-  const extension = platform==='win32' ? '.exe' : platform==='darwin' ? '.dmg' : platform==='linux' ? '.AppImage' : null;
+const CHECKSUMS='SHA256SUMS.txt';
+function trusted(asset){
+  return /^https:\/\/github\.com\/techkodeninja\/mint-internet-desktop\/releases\/download\//.test(asset.browser_download_url || '');
+}
+// Linux packages name the same architecture differently (x86_64, amd64).
+const LINUX_ARCH={x64:['x64','x86_64','amd64']};
+function selectAsset(assets, platform=process.platform, arch=process.arch, linuxFormat=installedFormat()) {
+  const extension = platform==='win32' ? '.exe' : platform==='darwin' ? '.dmg' : platform==='linux' ? '.'+linuxFormat : null;
   if (!extension) return null;
+  const names=platform==='linux' ? LINUX_ARCH[arch] || [arch] : [arch];
   return (assets || []).find(asset => {
     const name=asset.name || '';
-    return name.endsWith(extension) && name.includes('-'+arch+'.') &&
-      /^https:\/\/github\.com\/techkodeninja\/mint-internet-desktop\/releases\/download\//.test(asset.browser_download_url || '');
+    return name.endsWith(extension) && names.some(a=>name.includes('-'+a+'.')) && trusted(asset);
   }) || null;
+}
+// How this copy was installed, so a DEB or RPM user is not handed an AppImage.
+function installedFormat({platform=process.platform,env=process.env,execPath=process.execPath,exists=fs.existsSync}={}){
+  if(platform!=='linux'||env.APPIMAGE||!execPath.startsWith('/opt/Mint Internet Desktop/'))return 'AppImage';
+  return exists('/var/lib/dpkg/info/mint-internet-desktop.list')?'deb':'rpm';
+}
+function checksumFor(text,name){
+  for(const line of String(text).split('\n')){
+    const match=/^([0-9a-f]{64}) [ *](.+?)\r?$/i.exec(line);
+    if(match&&match[2]===name)return match[1].toLowerCase();
+  }
+  return null;
+}
+async function readText(url){
+  const response=await request(url);
+  let text='';
+  for await(const chunk of response){
+    text+=chunk.toString();
+    if(text.length>1024*1024)throw new Error('Release metadata too large.');
+  }
+  return text;
+}
+async function verify(file,expected){
+  const hash=crypto.createHash('sha256');
+  for await(const chunk of fs.createReadStream(file))hash.update(chunk);
+  if(!expected||hash.digest('hex')!==expected)throw new Error('The download failed its checksum. Nothing was installed.');
 }
 function request(url, redirects=0) {
   return new Promise((resolve,reject)=>{
@@ -42,17 +75,11 @@ function request(url, redirects=0) {
   });
 }
 async function latest() {
-  const response=await request(API);
-  let text='';
-  for await(const chunk of response) {
-    text+=chunk.toString();
-    if(text.length>1024*1024) throw new Error('Release metadata too large.');
-  }
-  const release=JSON.parse(text);
+  const release=JSON.parse(await readText(API));
   if(release.draft || release.prerelease || !parseVersion(release.tag_name)) return null;
   return release;
 }
-async function download(asset,onProgress=()=>{}) {
+async function download(asset,onProgress=()=>{},releaseAssets=[]) {
   if(!selectAsset([asset])) throw new Error('No trusted installer for this platform.');
   const dir=await fsp.mkdtemp(path.join(os.tmpdir(),'mint-update-'));
   const filename=path.basename(asset.name);
@@ -69,6 +96,9 @@ async function download(asset,onProgress=()=>{}) {
       else onProgress({bytes,total,percent:total>0?Math.min(100,Math.floor(bytes/total*100)):null});
     });
     await pipeline(response,fs.createWriteStream(destination,{flags:'wx',mode:0o600}));
+    // Releases from v0.0.9 publish checksums; older ones have none to compare.
+    const sums=releaseAssets.find(a=>a.name===CHECKSUMS&&trusted(a));
+    if(sums) await verify(destination,checksumFor(await readText(sums.browser_download_url),filename));
     if(platformIsLinux()) await fsp.chmod(destination,0o700);
     return destination;
   } catch(error) {
@@ -77,4 +107,4 @@ async function download(asset,onProgress=()=>{}) {
   }
 }
 function platformIsLinux(){return process.platform==='linux';}
-module.exports={parseVersion,newer,selectAsset,latest,download};
+module.exports={parseVersion,newer,selectAsset,installedFormat,checksumFor,verify,latest,download};

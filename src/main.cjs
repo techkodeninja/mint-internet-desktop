@@ -9,10 +9,12 @@ const wifiControls=require('./wifi.cjs');
 const monitoring=require('./monitoring.cjs');
 const desktop=require('./desktop.cjs');
 const startup=require('./startup.cjs');
+const integration=require('./integration.cjs');
 const settingsPath=path.join(__dirname,'settings.html');
 const settingsURL=pathToFileURL(settingsPath).href;
 let settingsWindow=null,desktopSettings=desktop.normalize(),desktopSettingsPath,windowStatePath,windowState=null;
-let loginItem,desktopSave=Promise.resolve(),windowSave=Promise.resolve(),boundsTimer=null;
+let loginItem,menuEntry,
+  desktopSave=Promise.resolve(),windowSave=Promise.resolve(),boundsTimer=null;
 const setupPath=path.join(__dirname,'setup.html');
 const setupURL=pathToFileURL(setupPath).href;
 let window,tray,prefsPath,prefs,backend=null,origin=null,token=null,partition=null,quitting=false,busy=false,pollBusy=false,logoutRequested=false;
@@ -203,7 +205,7 @@ function openSettings(){
 }
 async function settingsSnapshot(){
   return {version:app.getVersion(),options:monitoring.OPTIONS,monitoring:{...monitorSettings},updates:{...updateSettings},
-    general:{...desktopSettings,launchAtStartup:await loginItem.enabled(),startupSupported:loginItem.supported,trayAvailable:!!tray}};
+    general:{...desktopSettings,launchAtStartup:await loginItem.enabled(),startupSupported:loginItem.supported,menuEntry:await menuEntry.enabled(),menuEntrySupported:menuEntry.supported,trayAvailable:!!tray}};
 }
 async function publishSettings(){
   if(!settingsWindow)return;
@@ -220,6 +222,8 @@ async function changeSetting(section,key,value){
     catch(error){await saveError('Unable to save update preference',error);}
   }else if(section==='general'&&key==='launchAtStartup'&&typeof value==='boolean'){
     try{await loginItem.set(value);}catch(error){await saveError('Unable to change launch at startup',error);}
+  }else if(section==='general'&&key==='menuEntry'&&typeof value==='boolean'){
+    try{await menuEntry.set(value);}catch(error){await saveError('Unable to change the applications menu entry',error);}
   }else if(section==='general'&&Object.hasOwn(desktop.DEFAULTS,key)){
     desktopSave=desktopSave.then(async()=>{
       const updated=desktop.normalize({...desktopSettings,[key]:value});
@@ -283,7 +287,7 @@ async function promptForUpdate() {
         lastPercent=progress.percent;
         if(window && !window.isDestroyed()) window.setProgressBar(progress.percent/100);
       }
-    });
+    },release.assets);
     downloadedUpdate=destination;
     const result=await dialog.showMessageBox(window || undefined,{
       type:'question',buttons:['Install Now','Later'],defaultId:0,cancelId:1,
@@ -292,7 +296,7 @@ async function promptForUpdate() {
     if(result.response===0) {
       if(process.platform==='linux') {
         shell.showItemInFolder(destination);
-        await dialog.showMessageBox(window || undefined,{type:'info',message:'Installer ready',detail:'The AppImage is selected in your file manager. Run it when ready.'});
+        await dialog.showMessageBox(window || undefined,{type:'info',message:'Installer ready',detail:destination.endsWith('.AppImage')?'The AppImage is selected in your file manager. Run it when ready.':'The package is selected in your file manager. Install it with your software installer, then restart the app.'});
       } else {
         const error=await shell.openPath(destination);
         if(error)throw new Error(error);
@@ -519,6 +523,27 @@ function installIPC(){
     else throw new Error('Unknown action.');
   });
 }
+// Release verification: prove the installed app renders both pages and that the
+// settings IPC answers, write the result, and exit. Makes no network requests.
+async function smokeCheck(file){
+  const deadline=setTimeout(()=>app.exit(1),45000);
+  const loaded=w=>new Promise(resolve=>w.webContents.isLoading()?w.webContents.once('did-finish-load',resolve):resolve());
+  try{
+    await loaded(window);
+    openSettings();await loaded(settingsWindow);
+    let shown='';
+    for(let i=0;i<100&&shown!==app.getVersion();i++){
+      shown=await settingsWindow.webContents.executeJavaScript("document.getElementById('version').textContent");
+      await new Promise(resolve=>setTimeout(resolve,100));
+    }
+    const setup=await window.webContents.executeJavaScript('Boolean(window.mintDesktop&&document.getElementById("connect-form"))');
+    const backendFile=path.join(process.resourcesPath,'mint-backend',process.platform==='win32'?'mint-backend.exe':'mint-backend');
+    await fs.access(backendFile);
+    if(!setup||shown!==app.getVersion())throw new Error('User interface did not load.');
+    await fs.writeFile(file,JSON.stringify({ok:true,version:app.getVersion(),packaged:app.isPackaged,userData:app.getPath('userData')}),{flag:'wx'});
+    clearTimeout(deadline);app.quit();
+  }catch(error){console.error(error);app.exit(1);}
+}
 if(!app.requestSingleInstanceLock()){app.quit();}
 else{
   app.on('second-instance',show);
@@ -553,6 +578,8 @@ else{
     nativeTheme.on('updated',applyDashboardTheme);
     loginItem=startup.create({app});
     await loginItem.refresh().catch(()=>{});
+    menuEntry=integration.create({app,icon:()=>icon.toPNG()});
+    await menuEntry.refresh().catch(()=>{});
     partition=session.fromPartition('mint-desktop');
     await partition.setProxy({mode:'direct'});
     partition.setPermissionRequestHandler((_wc,_permission,callback)=>callback(false));
@@ -571,6 +598,7 @@ else{
       if(origin&&details.url===origin+'/api/v1/auth/logout'&&details.method==='POST'&&details.statusCode===200)logoutRequested=true;
     });
     installIPC();initTray();createWindow();
+    if(process.env.MINT_SMOKE_FILE){smokeCheck(process.env.MINT_SMOKE_FILE);return;}
     scheduleMonitoring();
     setTimeout(()=>checkForUpdates(false),12000).unref();
     if(prefs.secret&&secureAvailable()){

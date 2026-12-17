@@ -1,6 +1,6 @@
 {
   "name": "mint-internet-desktop",
-  "version": "0.0.8",
+  "version": "0.0.9",
   "private": true,
   "description": "Desktop monitor and management application for Mint/T-Mobile home internet gateways",
   "author": "Benjamin Lu",
@@ -18,7 +18,7 @@
     "dist": "npm run build:assets && electron-builder --publish never"
   },
   "devDependencies": {
-    "electron": "45.8.0",
+    "electron": "45.8.1",
     "electron-builder": "26.18.0"
   },
   "build": {
@@ -40,7 +40,7 @@
       }
     ],
     "icon": "build/icon.png",
-    "artifactName": "${productName}-${version}-${os}-${arch}.${ext}",
+    "artifactName": "Mint.Internet.Desktop-${version}-${os}-${arch}.${ext}",
     "win": {
       "target": [
         "nsis"
@@ -56,13 +56,30 @@
         "dmg"
       ],
       "category": "public.app-category.utilities",
-      "identity": null
+      "identity": "-",
+      "hardenedRuntime": false
     },
     "linux": {
       "target": [
-        "AppImage"
+        "AppImage",
+        "deb",
+        "rpm"
       ],
-      "category": "Network"
+      "category": "Network",
+      "executableName": "mint-internet-desktop",
+      "synopsis": "Monitor and manage a Mint or T-Mobile home internet gateway",
+      "maintainer": "Benjamin Lu <164923145+techkodeninja@users.noreply.github.com>",
+      "vendor": "Benjamin Lu"
+    },
+    "electronFuses": {
+      "runAsNode": false,
+      "enableNodeOptionsEnvironmentVariable": false,
+      "enableNodeCliInspectArguments": false,
+      "onlyLoadAppFromAsar": true
+    },
+    "appImage": {
+      "artifactName": "Mint.Internet.Desktop-${version}-linux-x64.${ext}"
     }
-  }
+  },
+  "homepage": "https://github.com/techkodeninja/mint-internet-desktop"
 }
