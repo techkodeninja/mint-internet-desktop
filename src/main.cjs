@@ -1,13 +1,15 @@
 'use strict';
-const {app,BrowserWindow,Menu,Tray,Notification,ipcMain,safeStorage,session,nativeImage,shell}=require('electron');
+const {app,BrowserWindow,Menu,Tray,Notification,dialog,ipcMain,safeStorage,session,nativeImage,shell}=require('electron');
 const path=require('node:path');
 const fs=require('node:fs/promises');
 const {pathToFileURL}=require('node:url');
 const core=require('./core.cjs');
+const updates=require('./updates.cjs');
 const setupPath=path.join(__dirname,'setup.html');
 const setupURL=pathToFileURL(setupPath).href;
 let window,tray,prefsPath,prefs,backend=null,origin=null,token=null,partition=null,quitting=false,busy=false,pollBusy=false,lastOnline=null,logoutRequested=false;
 let state={busy:false,message:'',error:false};
+let updateBusy=false,availableUpdate=null,downloadedUpdate=null;
 const iconPath=path.join(__dirname,'../assets/icon.b64');
 let icon;
 
@@ -131,11 +133,66 @@ function createWindow(){
   window.once('ready-to-show',()=>window.show());
 }
 function show(){if(window){window.show();window.focus();}else createWindow();}
+async function checkForUpdates(manual=false) {
+  if(updateBusy) return;
+  updateBusy=true;
+  try {
+    const release=await updates.latest();
+    if(!release || !updates.newer(release.tag_name,app.getVersion())) {
+      if(manual) await dialog.showMessageBox(window || undefined,{type:'info',title:'Mint Internet Desktop',message:'You are up to date.',detail:'Installed version: '+app.getVersion()});
+      return;
+    }
+    const asset=updates.selectAsset(release.assets);
+    if(!asset) {
+      if(manual) await dialog.showMessageBox(window || undefined,{type:'info',message:'Update '+release.tag_name+' is available.',detail:'No installer is available for this operating system. Visit GitHub Releases to download it.'});
+      return;
+    }
+    availableUpdate={release,asset};
+    if(!manual && Notification.isSupported()) {
+      const notification=new Notification({title:'Mint Internet Desktop update available',body:'Version '+release.tag_name+' is ready. Click to download.'});
+      notification.on('click',()=>promptForUpdate().catch(()=>{}));
+      notification.show();
+    } else await promptForUpdate();
+  } catch(error) {
+    if(manual) await dialog.showMessageBox(window || undefined,{type:'warning',message:'Unable to check for updates',detail:error.message});
+  } finally { updateBusy=false; }
+}
+async function promptForUpdate() {
+  if(!availableUpdate)return;
+  const {release,asset}=availableUpdate;
+  const choice=await dialog.showMessageBox(window || undefined,{
+    type:'info',buttons:['Download Update','Later'],defaultId:0,cancelId:1,
+    title:'Update available',message:'Mint Internet Desktop '+release.tag_name+' is available',
+    detail:'Installed: '+app.getVersion()+'\n\n'+(release.body||'No release notes.') .slice(0,1800)
+  });
+  if(choice.response!==0)return;
+  try {
+    const destination=await updates.download(asset);
+    downloadedUpdate=destination;
+    const result=await dialog.showMessageBox(window || undefined,{
+      type:'question',buttons:['Install Now','Later'],defaultId:0,cancelId:1,
+      message:'Update downloaded',detail:'The installer is ready. Install now? Your current app will close.'
+    });
+    if(result.response===0) {
+      if(process.platform==='linux') {
+        shell.showItemInFolder(destination);
+        await dialog.showMessageBox(window || undefined,{type:'info',message:'Installer ready',detail:'The AppImage is selected in your file manager. Run it when ready.'});
+      } else {
+        const error=await shell.openPath(destination);
+        if(error)throw new Error(error);
+        app.quit();
+      }
+    } else shell.showItemInFolder(destination);
+  } catch(error) {
+    await dialog.showMessageBox(window || undefined,{type:'error',message:'Could not download or open the update',detail:error.message});
+  }
+}
 function menuTemplate(){
   const actions=[
     {label:'Open Mint Internet',click:show},
     {label:'Change gateway / sign in',click:async()=>{if(!busy){await resetBackend();describe();setupOpen();}}},
     {label:'Forget saved password',click:()=>forget().catch(error=>describe(error.message,true))},
+    {label:'Check for Updates…',click:()=>checkForUpdates(true)},
   ];
   if(['win32','darwin'].includes(process.platform)&&app.isPackaged)actions.push({label:'Start when I sign in',type:'checkbox',
     checked:app.getLoginItemSettings().openAtLogin,click:item=>app.setLoginItemSettings({openAtLogin:item.checked})});
@@ -214,6 +271,7 @@ else{
     });
     installIPC();createWindow();initTray();
     const interval=setInterval(poll,30000);interval.unref();
+    setTimeout(()=>checkForUpdates(false),12000).unref();
     if(prefs.secret&&secureAvailable()){
       try{
         const password=safeStorage.decryptString(Buffer.from(prefs.secret,'base64'));
