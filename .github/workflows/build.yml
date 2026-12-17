@@ -23,12 +23,12 @@ jobs:
             name: macos-x64
     runs-on: ${{ matrix.os }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
         with:
           node-version: '24'
           cache: npm
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v7
         with:
           python-version: '3.12'
       - name: Fetch pinned backend
@@ -40,17 +40,66 @@ jobs:
       - run: python scripts/package-backend.py
       - name: Verify bundled monitor
         run: python scripts/smoke-bundle.py
-      - name: Build installer (unsigned)
+      - name: Install RPM build tool
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y rpm
+      - name: Build installer (no publisher signature)
         env:
           CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+          # Ad-hoc sign macOS pull request builds too, so they match tag builds.
+          # Remove before adding any signing certificate (see docs/SIGNING.md).
+          CSC_FOR_PULL_REQUEST: 'true'
         run: npm run dist
-      - uses: actions/upload-artifact@v4
+      - name: Verify Linux packages install, launch and uninstall
+        if: runner.os == 'Linux'
+        run: |
+          rpm -qpl release/*.rpm | grep -q '/opt/Mint Internet Desktop/mint-internet-desktop$'
+          sudo apt-get install -y ./release/*.deb
+          test -f /usr/share/applications/mint-internet-desktop.desktop
+          xvfb-run -a node scripts/smoke-installed.cjs '/opt/Mint Internet Desktop/mint-internet-desktop'
+          sudo apt-get remove -y mint-internet-desktop
+          test ! -e '/opt/Mint Internet Desktop/mint-internet-desktop'
+          sudo apt-get install -y libfuse2
+          chmod +x release/*.AppImage
+          xvfb-run -a node scripts/smoke-installed.cjs release/*.AppImage
+      - name: Verify macOS disk image and launch
+        if: runner.os == 'macOS'
+        run: |
+          hdiutil attach release/*.dmg -nobrowse -mountpoint /tmp/mint-dmg
+          cp -R '/tmp/mint-dmg/Mint Internet Desktop.app' /tmp/
+          hdiutil detach /tmp/mint-dmg
+          codesign --verify --deep --strict '/tmp/Mint Internet Desktop.app'
+          node scripts/smoke-installed.cjs '/tmp/Mint Internet Desktop.app/Contents/MacOS/Mint Internet Desktop'
+      - name: Verify Windows install, upgrade from the latest release, and uninstall
+        if: runner.os == 'Windows'
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release download --repo $env:GITHUB_REPOSITORY --pattern '*win-x64.exe' --dir previous
+          function Install($file) {
+            $p = Start-Process $file -ArgumentList '/S' -PassThru -Wait
+            if ($p.ExitCode -ne 0) { throw "Installer exited with $($p.ExitCode)" }
+          }
+          Install (Get-ChildItem previous/*.exe).FullName
+          Install (Get-ChildItem release/*.exe).FullName
+          $exe = Get-ChildItem "$env:LOCALAPPDATA/Programs" -Recurse -Filter 'Mint Internet Desktop.exe' | Select-Object -First 1
+          if (-not $exe) { throw 'Installed application not found' }
+          node scripts/smoke-installed.cjs $exe.FullName
+          if ($LASTEXITCODE -ne 0) { throw 'Installed application failed to start' }
+          $uninstall = Join-Path $exe.DirectoryName 'Uninstall Mint Internet Desktop.exe'
+          Start-Process $uninstall -ArgumentList '/S' -Wait
+          for ($i = 0; $i -lt 30 -and (Test-Path $exe.FullName); $i++) { Start-Sleep 1 }
+          if (Test-Path $exe.FullName) { throw 'Uninstall left the application behind' }
+      - uses: actions/upload-artifact@v7
         with:
           name: mint-internet-${{ matrix.name }}
           path: |
             release/*.exe
             release/*.dmg
             release/*.AppImage
+            release/*.deb
+            release/*.rpm
           if-no-files-found: error
   release:
     if: startsWith(github.ref, 'refs/tags/v')
@@ -59,11 +108,22 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/checkout@v7
+      - name: Check the tag matches the package version
+        run: test "$GITHUB_REF_NAME" = "v$(node -p 'require("./package.json").version')"
+      - uses: actions/download-artifact@v8
         with:
           pattern: mint-internet-*
           merge-multiple: true
           path: installers
+      - name: Require every installer and write checksums
+        working-directory: installers
+        run: |
+          for pattern in '*win-x64.exe' '*mac-x64.dmg' '*mac-arm64.dmg' '*linux-x64.AppImage' '*.deb' '*.rpm'; do
+            compgen -G "$pattern" >/dev/null || { echo "Missing $pattern"; exit 1; }
+          done
+          sha256sum -- * > ../SHA256SUMS.txt
+          mv ../SHA256SUMS.txt .
       - name: Publish installers for the tag
         env:
           GH_TOKEN: ${{ github.token }}

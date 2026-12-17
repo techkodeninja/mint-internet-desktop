@@ -7,9 +7,11 @@ A native Electron companion to [Mint Internet](https://github.com/techkodeninja/
 Installers are produced by the **Desktop builds** GitHub Actions workflow:
 - Windows x64: NSIS installer (.exe)
 - macOS: Apple silicon and Intel (.dmg)
-- Linux x64: AppImage
+- Linux x64: AppImage, DEB and RPM
 
-Download the matching workflow artifact after the build succeeds, or use the installers attached to a tagged GitHub Release. The first builds are unsigned and not notarized; operating systems may show publisher or security warnings. Verify that the installer came from this repository. A packaged installer bundles the Python runtime. You do not need to install Node.js, Docker, or Python to use it. Linux AppImage may need the distribution's FUSE support.
+Guides: [install, upgrade and uninstall](docs/INSTALL.md) · [troubleshooting](docs/TROUBLESHOOTING.md) · [signing status](docs/SIGNING.md) · [distribution](docs/DISTRIBUTION.md) · [security review](docs/SECURITY-REVIEW.md) · [release checklist](docs/RELEASE-CHECKLIST.md)
+
+Download the matching workflow artifact after the build succeeds, or use the installers attached to a tagged GitHub Release. Builds have no publisher signature and are not notarized; operating systems may show publisher or security warnings. Verify that the installer came from this repository. A packaged installer bundles the Python runtime. You do not need to install Node.js, Docker, or Python to use it. Linux AppImage may need the distribution's FUSE support.
 
 1. Open Mint Internet Desktop.
 2. Enter the configured private gateway IPv4 address (default `192.168.12.1`). **Check** probes only that address for the TMI signal API.
@@ -65,7 +67,7 @@ Shortcuts work while an app window is focused; they are not global hotkeys.
 - A new session requires a reachable, compatible gateway. If your gateway fails or the session expires, a new sign-in may be necessary; a remembered password is used to renew an expired local session when possible. Quit the app rather than only closing its window to end background monitoring.
 - A gateway often speaks plain HTTP on its LAN. Only connect on a trusted network. The project is independent; it is not affiliated with Mint Mobile or T-Mobile.
 - The desktop manages one active gateway at a time. For continuous remote or multiple-WAN monitoring, use the separate server project. Internet-probe IP and speed results reflect the computer's actual outbound route (including UniFi policy routing and failover), not necessarily its selected gateway.
-- No network-range scanning, remote-host mode, signed installers, or unattended automatic application updates are included. The desktop checks GitHub Releases for newer versions and offers a user-confirmed download and installer launch; Linux AppImages are opened manually. Ping availability and parsing depend on the installed platform ping utility; unrecognized output remains unavailable. Ookla is downloaded only after the user's explicit consent by the existing monitor.
+- No network-range scanning, remote-host mode, publisher-signed installers, or unattended automatic application updates are included. The desktop checks GitHub Releases for newer versions and offers a user-confirmed download and installer launch; Linux AppImages are opened manually. Ping availability and parsing depend on the installed platform ping utility; unrecognized output remains unavailable. Ookla is downloaded only after the user's explicit consent by the existing monitor.
 
 ## Development
 

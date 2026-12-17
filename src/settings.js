@@ -37,6 +37,7 @@ function render(state){
   startup.disabled=!state.general.startupSupported;
   document.getElementById('startup-hint').hidden=state.general.startupSupported;
   document.getElementById('tray-hint').hidden=state.general.trayAvailable;
+  document.getElementById('menu-entry').hidden=!state.general.menuEntrySupported;
   document.getElementById('version').textContent=state.version;
 }
 for(const control of controls)control.addEventListener('change',async()=>{
