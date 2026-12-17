@@ -76,7 +76,15 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release download --repo $env:GITHUB_REPOSITORY --pattern '*win-x64.exe' --dir previous
+          # The release being built can already exist without files, so pick the
+          # newest other release that actually has a Windows installer.
+          $releases = gh api "repos/$env:GITHUB_REPOSITORY/releases" | ConvertFrom-Json
+          $previous = $releases | Where-Object {
+            -not $_.draft -and -not $_.prerelease -and $_.tag_name -ne $env:GITHUB_REF_NAME -and
+            ($_.assets.name -like '*win-x64.exe')
+          } | Select-Object -First 1
+          if (-not $previous) { throw 'No earlier release with a Windows installer' }
+          gh release download $previous.tag_name --repo $env:GITHUB_REPOSITORY --pattern '*win-x64.exe' --dir previous
           function Install($file) {
             $p = Start-Process $file -ArgumentList '/S' -PassThru -Wait
             if ($p.ExitCode -ne 0) { throw "Installer exited with $($p.ExitCode)" }
