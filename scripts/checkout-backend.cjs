@@ -1,0 +1,11 @@
+'use strict';
+const {execFileSync}=require('node:child_process');
+const {existsSync,mkdirSync}=require('node:fs');
+const path=require('node:path');
+const source=require('../backend-source.json');
+const dir=path.resolve(__dirname,'../vendor/mint-internet');
+const run=(args)=>execFileSync('git',args,{cwd:dir,stdio:'inherit'});
+mkdirSync(dir,{recursive:true});
+if(!existsSync(path.join(dir,'.git'))) run(['init']);
+run(['fetch','--depth=1',source.repository,source.commit]);
+run(['checkout','--detach','FETCH_HEAD']);

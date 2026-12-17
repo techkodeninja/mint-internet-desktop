@@ -1,0 +1,27 @@
+:root{color-scheme:dark;font-family:Inter,"Segoe UI",system-ui,sans-serif;--bg:#0d1815;--panel:#152420;--line:#2b4037;--fg:#ecf5f0;--muted:#a5b9b0;--mint:#66dfb4}
+*{box-sizing:border-box}
+body{margin:0;min-height:100vh;display:grid;place-items:center;background:radial-gradient(ellipse at 14% 7%,#1b332a,var(--bg) 64%);color:var(--fg);padding:32px}
+main{width:min(1040px,100%);min-height:552px;display:grid;grid-template-columns:1fr 1fr;border:1px solid var(--line);border-radius:24px;overflow:hidden;box-shadow:0 20px 100px #0004}
+.welcome{position:relative;isolation:isolate;overflow:hidden;display:flex;flex-direction:column;background:linear-gradient(150deg,#203c30,#142820 66%,#11231b);padding:40px;gap:42px}
+.brand{display:flex;gap:12px;align-items:center;font-size:17px;font-weight:700;line-height:1.25}
+.brand small{display:block;color:var(--muted);font-size:12px;font-weight:500}
+.mark{width:42px;height:42px;border-radius:11px;background:var(--mint);display:flex;align-items:flex-end;justify-content:center;gap:3px;padding:10px}
+.mark i{display:block;width:5px;border-radius:2px;background:#153c2e;height:8px}.mark i:nth-child(2){height:13px}.mark i:nth-child(3){height:20px}
+.welcome-copy{z-index:1}.welcome h1{font-size:48px;line-height:1.03;letter-spacing:-2.2px;margin:0 0 18px}.welcome h1 span{color:var(--mint)}.welcome-copy p{color:#bdcec5;line-height:1.65;max-width:330px;margin:0;font-size:14px}
+.network-art{position:relative;height:148px;flex:1;min-height:100px;display:grid;place-items:center;margin:0 20px}
+.halo{border:1px solid #66dfb426;width:246px;height:144px;border-radius:50%;position:absolute;transform:rotate(-14deg)}.halo.inner{width:178px;height:103px;border-color:#66dfb447;transform:rotate(14deg)}
+.gateway{width:58px;height:100px;border:1px solid #b5f8df85;border-radius:15px;background:linear-gradient(100deg,#3a6956,#244d3d);box-shadow:0 12px 30px #0004;position:relative;display:flex;flex-direction:column;align-items:center;justify-content:flex-end;gap:5px;padding-bottom:14px}
+.gateway span{width:8px;height:3px;border-radius:4px;background:#91eecd}.node{position:absolute;background:var(--mint);width:8px;height:8px;border-radius:50%;box-shadow:0 0 12px #66dfb4}.node.a{left:15%;top:36%}.node.b{right:12%;bottom:34%}.node.c{right:25%;top:9%}
+.local{color:#a5b9b0;font-size:11px;display:flex;align-items:center;gap:8px;margin:0}.local span{width:7px;height:7px;background:var(--mint);border-radius:50%}
+.signin{background:var(--panel);padding:48px 42px;display:flex;flex-direction:column;justify-content:center}
+h2{font-size:26px;letter-spacing:-.6px;margin:0 0 10px}.description,.note{color:var(--muted);line-height:1.5;font-size:13px;margin:0 0 28px}.note{font-size:11px;margin:22px 0 0}
+form{display:flex;flex-direction:column;gap:11px}label{font-size:13px;font-weight:600;color:#d8e6df}.address,.password{display:flex;gap:8px;position:relative;margin-bottom:8px}
+input[type=text],input[type=password]{min-width:0;width:100%;background:#101d18;border:1px solid var(--line);border-radius:8px;padding:12px;color:var(--fg);font:inherit;font-size:14px;outline:none}
+input:focus{border-color:var(--mint);box-shadow:0 0 0 3px #66dfb419}.password input{padding-right:55px}
+button{font:inherit;font-size:13px;font-weight:650;cursor:pointer;border-radius:8px;border:0;transition:background .15s;padding:12px 16px}
+button:disabled{opacity:.48;cursor:not-allowed}.secondary{background:#263c32;color:var(--fg);border:1px solid var(--line)}.secondary:hover{background:#345242}.primary{background:var(--mint);color:#143a2c;margin-top:8px}.primary:hover{background:#94f3d1}.reveal{position:absolute;right:3px;top:3px;bottom:3px;padding:6px 8px;background:transparent;color:var(--muted)}
+.remember{display:flex;align-items:center;gap:9px;font-weight:500;margin-top:2px}.remember input{accent-color:var(--mint);width:15px;height:15px}.hint{font-size:11px;color:var(--muted);margin:-5px 0 1px 24px;line-height:1.4}
+#status{margin:0;color:var(--mint);font-size:12px;line-height:1.4;background:#213b30;border-radius:8px;padding:10px}#status.error{color:#ffb9b9;background:#462a2b}.link{background:transparent;color:var(--muted);padding:6px;font-size:12px}
+[hidden]{display:none!important}
+@media(max-width:850px){body{padding:20px}.welcome,.signin{padding:30px}.welcome h1{font-size:40px}.network-art{margin:0}.brand{font-size:15px}}
+@media(max-width:650px){main{grid-template-columns:1fr}.welcome{gap:18px}.network-art,.local{display:none}.welcome h1{font-size:30px}.welcome-copy p{display:none}.signin{padding:28px}}
