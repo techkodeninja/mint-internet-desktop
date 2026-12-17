@@ -52,7 +52,7 @@ async function latest() {
   if(release.draft || release.prerelease || !parseVersion(release.tag_name)) return null;
   return release;
 }
-async function download(asset) {
+async function download(asset,onProgress=()=>{}) {
   if(!selectAsset([asset])) throw new Error('No trusted installer for this platform.');
   const dir=await fsp.mkdtemp(path.join(os.tmpdir(),'mint-update-'));
   const filename=path.basename(asset.name);
@@ -62,7 +62,12 @@ async function download(asset) {
     const max=600*1024*1024;
     if(Number(response.headers['content-length']||0)>max) throw new Error('Installer exceeds size limit.');
     let bytes=0;
-    response.on('data',chunk=>{bytes+=chunk.length;if(bytes>max)response.destroy(new Error('Installer exceeds size limit.'));});
+    const total=Number(response.headers['content-length']||asset.size||0);
+    response.on('data',chunk=>{
+      bytes+=chunk.length;
+      if(bytes>max)response.destroy(new Error('Installer exceeds size limit.'));
+      else onProgress({bytes,total,percent:total>0?Math.min(100,Math.floor(bytes/total*100)):null});
+    });
     await pipeline(response,fs.createWriteStream(destination,{flags:'wx',mode:0o600}));
     if(platformIsLinux()) await fsp.chmod(destination,0o700);
     return destination;
