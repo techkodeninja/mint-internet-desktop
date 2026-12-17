@@ -42,6 +42,11 @@ def main():
     if settings.auth_gateway != "mint":
         raise SystemExit("The desktop backend must use gateway authentication.")
     settings=replace(settings,bind="127.0.0.1",secure_cookie=False)
+    # The config, database and credential paths are absolute. Do not allow
+    # short-lived ping/CLI subprocesses to inherit the per-gateway data
+    # directory as their working directory: on Windows an orphaned probe can
+    # otherwise keep that directory locked even after the monitor exits.
+    os.chdir(data.parent)
     install()
     storage=Storage(settings.db)
     monitor=Monitor(settings,storage)
