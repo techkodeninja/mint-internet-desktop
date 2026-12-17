@@ -9,8 +9,10 @@ function status(message='',error=false){
 }
 function setBusy(value){
   busy=value;
-  for(const id of ['gateway','password','detect','connect','reveal','forget'])$(id).disabled=value;
+  for(const id of ['gateway','password','detect','connect','reveal','forget','reconnect'])$(id).disabled=value;
   $('connect').textContent=value?'Connecting…':'Connect gateway';
+  $('connect').classList.toggle('loading',value);
+  $('connect-form').setAttribute('aria-busy',String(value));
 }
 function apply(state){setBusy(!!state.busy);status(state.message,state.error);}
 async function init(){
@@ -20,6 +22,7 @@ async function init(){
     $('remember').disabled=!state.rememberAvailable;
     $('remember').checked=!!state.saved&&state.rememberAvailable;
     $('forget').hidden=!state.saved;
+    $('reconnect').hidden=!state.saved||!state.rememberAvailable;
     if(!state.rememberAvailable)$('remember-hint').textContent='Protected password storage is unavailable on this device. Password will not be saved.';
     apply(state);
   }catch{status('The desktop connection service is unavailable.',true);}
@@ -47,7 +50,14 @@ $('connect-form').addEventListener('submit',async event=>{
   $('password').value='';$('password').type='password';$('reveal').textContent='Show';$('reveal').setAttribute('aria-label','Show password');
   setBusy(true);status('Connecting…');
   try{await api.connect($('gateway').value,password,$('remember').checked);}
-  catch(error){status(error.message.replace(/^Error invoking remote method .*?: Error: /,''),true);$('password').focus();}
+  catch(error){status(error.message.replace(/^Error invoking remote method .*?: (Error: )?/,''),true);$('password').focus();}
   finally{setBusy(false);}
 });
 $('forget').addEventListener('click',async()=>{try{await api.forget();}catch(error){status(error.message,true);}});
+$('reconnect').addEventListener('click',async()=>{
+  if(busy)return;
+  setBusy(true);status('Reconnecting…');
+  try{await api.reconnect();}
+  catch{status('Could not reconnect. Enter your password and try again.',true);}
+  finally{setBusy(false);}
+});

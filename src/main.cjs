@@ -1,5 +1,5 @@
 'use strict';
-const {app,BrowserWindow,Menu,Tray,Notification,dialog,ipcMain,safeStorage,session,nativeImage,shell}=require('electron');
+const {app,BrowserWindow,Menu,Tray,Notification,dialog,ipcMain,safeStorage,session,nativeImage,shell,nativeTheme,screen}=require('electron');
 const path=require('node:path');
 const fs=require('node:fs/promises');
 const {pathToFileURL}=require('node:url');
@@ -7,11 +7,18 @@ const core=require('./core.cjs');
 const updates=require('./updates.cjs');
 const wifiControls=require('./wifi.cjs');
 const monitoring=require('./monitoring.cjs');
+const desktop=require('./desktop.cjs');
+const startup=require('./startup.cjs');
+const settingsPath=path.join(__dirname,'settings.html');
+const settingsURL=pathToFileURL(settingsPath).href;
+let settingsWindow=null,desktopSettings=desktop.normalize(),desktopSettingsPath,windowStatePath,windowState=null;
+let loginItem,desktopSave=Promise.resolve(),windowSave=Promise.resolve(),boundsTimer=null;
 const setupPath=path.join(__dirname,'setup.html');
 const setupURL=pathToFileURL(setupPath).href;
 let window,tray,prefsPath,prefs,backend=null,origin=null,token=null,partition=null,quitting=false,busy=false,pollBusy=false,logoutRequested=false;
 let state={busy:false,message:'',error:false};
 let updateBusy=false,availableUpdate=null,downloadedUpdate=null;
+let startHidden=false;
 let updateSettingsPath=null,updateSettings={automaticChecks:true};
 let monitorSettingsPath,monitorSettings=monitoring.normalize(),monitorState=monitoring.emptyState();
 let monitorStatus={route:'Not connected',gateway:'Not connected'},pollTimer=null,monitorGeneration=0;
@@ -22,6 +29,7 @@ let icon;
 function describe(message='',error=false){
   state={busy,message,error};
   if(window&&!window.isDestroyed()) window.webContents.send('desktop:state',state);
+  if(app.isReady()&&icon&&prefs)refreshMenus();
 }
 function setupOpen(visible=true){
   if(window&&!window.isDestroyed()){window.loadFile(setupPath).catch(()=>{});if(visible)window.show();}
@@ -71,12 +79,12 @@ async function connect(gateway,password,remember){
     }
     try{await core.writePrefs(prefsPath,prefs);}catch{storageWarning='Could not save desktop preferences.';}
     if(storageWarning&&Notification.isSupported()) new Notification({title:'Mint Internet',body:storageWarning}).show();
+    // Leave visibility alone so an automatic sign-in respects "Start minimized".
     await window.loadURL(origin+'/');
-    window.show();
     return {ok:true,warning:storageWarning};
   }catch(error){
     await resetBackend();
-    describe(error.message||'Connection failed.',true);
+    describe(desktop.friendlyError(error),true);
     throw error;
   }finally{busy=false;describe(state.error?state.message:'',state.error);if(origin&&token)poll();}
 }
@@ -123,8 +131,9 @@ function externalURL(url){
   try{const p=new URL(url);return p.protocol==='https:'&&(['www.speedtest.net','speedtest.net','www.ookla.com','ookla.com','github.com'].includes(p.hostname));}catch{return false;}
 }
 function createWindow(){
-  window=new BrowserWindow({width:1280,height:850,minWidth:760,minHeight:580,show:false,
-    title:'Mint Internet Desktop',backgroundColor:'#101c19',icon,
+  window=new BrowserWindow({...desktop.restoreBounds(windowState,screen.getAllDisplays().map(d=>d.workArea)),
+    minWidth:desktop.MIN_WIDTH,minHeight:desktop.MIN_HEIGHT,show:false,
+    title:'Mint Internet Desktop',backgroundColor:backgroundColor(),icon,
     webPreferences:{preload:path.join(__dirname,'preload.cjs'),session:partition,contextIsolation:true,nodeIntegration:false,sandbox:true,webSecurity:true}});
   window.webContents.setWindowOpenHandler(({url})=>{if(externalURL(url))shell.openExternal(url).catch(()=>{});return{action:'deny'};});
   const guard=(event,url)=>{if(!core.allowedNavigation(event.url||url,setupURL,origin)){event.preventDefault();}};
@@ -134,12 +143,104 @@ function createWindow(){
   window.webContents.on('did-navigate',(_event,url)=>{
     if(!busy&&origin&&url===origin+'/login')handleLoginPage().catch(()=>setupOpen());
   });
-  window.on('close',event=>{if(!quitting&&tray){event.preventDefault();window.hide();}});
+  window.on('page-title-updated',event=>event.preventDefault());
+  window.webContents.on('did-finish-load',applyDashboardTheme);
+  for(const name of ['resize','move','maximize','unmaximize'])window.on(name,()=>{
+    clearTimeout(boundsTimer);boundsTimer=setTimeout(saveWindowState,500);
+  });
+  window.on('minimize',()=>{if(desktopSettings.minimizeToTray&&tray)window.hide();});
+  window.on('close',event=>{
+    saveWindowState();
+    if(quitting)return;
+    event.preventDefault();
+    if(desktopSettings.closeToTray&&tray)window.hide();else app.quit();
+  });
   window.on('closed',()=>{window=null;});
   window.loadFile(setupPath);
-  window.once('ready-to-show',()=>window.show());
+  const created=window;
+  window.once('ready-to-show',()=>{
+    if(windowState?.maximized&&!startHidden){created.maximize();}
+    if(!startHidden)created.show();
+    else if(!tray){created.showInactive();created.minimize();}
+    startHidden=false;
+  });
 }
-function show(){if(window){window.show();window.focus();}else createWindow();}
+function show(){
+  startHidden=false;
+  if(!window){createWindow();return;}
+  if(window.isMinimized())window.restore();
+  window.show();window.focus();
+}
+function saveWindowState(){
+  clearTimeout(boundsTimer);
+  if(!window||window.isDestroyed()||window.isMinimized()||!window.isVisible())return;
+  windowState={...window.getNormalBounds(),maximized:window.isMaximized()};
+  const snapshot=windowState;
+  windowSave=windowSave.then(()=>core.writePrefs(windowStatePath,snapshot)).catch(()=>{});
+}
+function backgroundColor(){return nativeTheme.shouldUseDarkColors?'#101c19':'#f1f7f4';}
+function applyDashboardTheme(){
+  if(!window||window.isDestroyed()||!origin||!window.webContents.getURL().startsWith(origin+'/'))return;
+  const theme=nativeTheme.shouldUseDarkColors?'dark':'light';
+  // The dashboard's own toggle keeps its button label right. Its port changes
+  // every launch, so the desktop preference is the one that persists.
+  window.webContents.executeJavaScript(`(()=>{const t=${JSON.stringify(theme)};
+    try{localStorage.setItem('mint-theme',t);}catch{}
+    const root=document.documentElement,button=document.getElementById('toggle-theme');
+    if(button&&root.dataset.theme!==t)button.click();root.dataset.theme=t;})()`).catch(()=>{});
+}
+function openSettings(){
+  if(settingsWindow){if(settingsWindow.isMinimized())settingsWindow.restore();settingsWindow.show();settingsWindow.focus();return;}
+  settingsWindow=new BrowserWindow({width:680,height:520,minWidth:560,minHeight:420,show:false,
+    title:'Settings — Mint Internet Desktop',backgroundColor:backgroundColor(),icon,
+    webPreferences:{preload:path.join(__dirname,'preload.cjs'),session:partition,contextIsolation:true,nodeIntegration:false,sandbox:true,webSecurity:true}});
+  settingsWindow.setMenu(null);
+  settingsWindow.webContents.setWindowOpenHandler(()=>({action:'deny'}));
+  for(const name of ['will-navigate','will-redirect','will-attach-webview'])settingsWindow.webContents.on(name,event=>event.preventDefault());
+  settingsWindow.on('closed',()=>{settingsWindow=null;});
+  settingsWindow.once('ready-to-show',()=>settingsWindow?.show());
+  settingsWindow.loadFile(settingsPath).catch(()=>{});
+}
+async function settingsSnapshot(){
+  return {version:app.getVersion(),options:monitoring.OPTIONS,monitoring:{...monitorSettings},updates:{...updateSettings},
+    general:{...desktopSettings,launchAtStartup:await loginItem.enabled(),startupSupported:loginItem.supported,trayAvailable:!!tray}};
+}
+async function publishSettings(){
+  if(!settingsWindow)return;
+  const snapshot=await settingsSnapshot();
+  settingsWindow?.webContents.send('settings:changed',snapshot);
+}
+function saveError(message,error){
+  return dialog.showMessageBox(settingsWindow||window||undefined,{type:'warning',message,detail:error.message});
+}
+async function changeSetting(section,key,value){
+  if(section==='monitoring'&&Object.hasOwn(monitoring.DEFAULTS,key)){await changeMonitorSetting(key,value);}
+  else if(section==='updates'&&key==='automaticChecks'&&typeof value==='boolean'){
+    try{await core.writePrefs(updateSettingsPath,{...updateSettings,automaticChecks:value});updateSettings.automaticChecks=value;}
+    catch(error){await saveError('Unable to save update preference',error);}
+  }else if(section==='general'&&key==='launchAtStartup'&&typeof value==='boolean'){
+    try{await loginItem.set(value);}catch(error){await saveError('Unable to change launch at startup',error);}
+  }else if(section==='general'&&Object.hasOwn(desktop.DEFAULTS,key)){
+    desktopSave=desktopSave.then(async()=>{
+      const updated=desktop.normalize({...desktopSettings,[key]:value});
+      await core.writePrefs(desktopSettingsPath,updated);
+      desktopSettings=updated;
+      nativeTheme.themeSource=updated.theme;
+    }).catch(error=>saveError('Unable to save settings',error));
+    await desktopSave;
+  }else throw new Error('Unknown setting.');
+  return settingsSnapshot();
+}
+async function reconnect(){
+  if(busy)return;
+  if(!prefs.secret||!secureAvailable()){
+    await resetBackend();describe('Enter your gateway admin password to reconnect.');setupOpen();show();return;
+  }
+  try{
+    if(window&&window.webContents.getURL()!==setupURL)setupOpen(false);
+    await connect(prefs.gateway,safeStorage.decryptString(Buffer.from(prefs.secret,'base64')),true);
+  }catch(error){describe(desktop.friendlyError(error),true);setupOpen(false);show();}
+}
 async function checkForUpdates(manual=false) {
   if(!manual && !updateSettings.automaticChecks) return;
   if(updateBusy) return;
@@ -283,27 +384,12 @@ function changeMonitorSetting(key,value){
     }
     scheduleMonitoring();refreshMenus();
     if(monitorSettings.enabled)poll();
+    publishSettings().catch(()=>{});
   }).catch(async error=>{
     refreshMenus();
     await dialog.showMessageBox(window || undefined,{type:'warning',message:'Unable to save monitoring settings',detail:error.message});
   });
-}
-function monitorOptions(key,format){
-  return monitoring.OPTIONS[key].map(value=>({label:format(value),type:'radio',checked:monitorSettings[key]===value,
-    click:()=>changeMonitorSetting(key,value)}));
-}
-function monitoringMenu(){
-  return [
-    {label:'Desktop status monitoring',type:'checkbox',checked:monitorSettings.enabled,click:item=>changeMonitorSetting('enabled',item.checked)},
-    {label:'Status refresh interval',submenu:monitorOptions('intervalSeconds',v=>v+' seconds')},
-    {label:'Internet outage / recovery notifications',type:'checkbox',checked:monitorSettings.outageAlerts,click:item=>changeMonitorSetting('outageAlerts',item.checked)},
-    {label:'Gateway weak signal notifications',type:'checkbox',checked:monitorSettings.signalAlerts,click:item=>changeMonitorSetting('signalAlerts',item.checked)},
-    {label:'RSRP threshold',submenu:monitorOptions('rsrpThreshold',v=>v+' dBm')},
-    {label:'SINR threshold',submenu:monitorOptions('sinrThreshold',v=>v+' dB')},
-    {label:'Notification cooldown',submenu:monitorOptions('cooldownMinutes',v=>v===0?'Off':v+' min')},
-    {type:'separator'},
-    {label:'View outage history…',click:()=>viewOutageHistory()}
-  ];
+  return monitorSave;
 }
 async function viewOutageHistory(){
   if(historyBusy)return;
@@ -334,38 +420,48 @@ async function viewOutageHistory(){
   }finally{historyBusy=false;}
 }
 function menuTemplate(){
+  const connected=Boolean(origin&&token);
   const actions=[
-    {label:'Open Mint Internet',click:show},
+    {label:'Open Mint Internet',accelerator:'CmdOrCtrl+D',click:show},
+    {type:'separator'},
+    {label:'Status: '+desktop.indicator(monitorStatus).label,enabled:false},
     {label:'Computer internet: '+monitorStatus.route,enabled:false},
     {label:'Mint gateway: '+monitorStatus.gateway,enabled:false},
-    {label:'Monitoring and Notifications',submenu:monitoringMenu()},
-    {label:'Change gateway / sign in',click:async()=>{if(!busy){await resetBackend();describe();setupOpen();}}},
-    {label:'Forget saved password',click:()=>forget().catch(error=>describe(error.message,true))},
-    {label:'Gateway Wi-Fi / UniFi mode…',click:()=>manageGatewayWifi()},
-    {label:'Check for Updates…',click:()=>checkForUpdates(true)},
-    {label:'Automatically check for updates',type:'checkbox',checked:updateSettings.automaticChecks,click:async item=>{
-      updateSettings.automaticChecks=item.checked;
-      try { await fs.writeFile(updateSettingsPath,JSON.stringify(updateSettings),{mode:0o600}); }
-      catch(error) { await dialog.showMessageBox(window || undefined,{type:'warning',message:'Unable to save update preference',detail:error.message}); }
-      refreshMenus();
-    }},
+    {type:'separator'},
+    {label:'Reconnect',accelerator:'CmdOrCtrl+Shift+R',enabled:!busy,click:()=>reconnect().catch(error=>describe(desktop.friendlyError(error),true))},
+    {label:'Change gateway / sign in',enabled:!busy,click:async()=>{if(!busy){await resetBackend();describe();setupOpen();show();}}},
+    {label:'Forget saved password',enabled:Boolean(prefs?.secret)&&!busy,click:()=>forget().catch(error=>describe(error.message,true))},
+    {type:'separator'},
+    {label:'Desktop status monitoring',type:'checkbox',checked:monitorSettings.enabled,click:item=>changeMonitorSetting('enabled',item.checked)},
+    {label:'View outage history…',enabled:connected,click:()=>viewOutageHistory()},
+    {label:'Gateway Wi-Fi / UniFi mode…',enabled:connected,click:()=>manageGatewayWifi()},
+    {type:'separator'},
+    {label:'Settings…',accelerator:'CmdOrCtrl+,',click:openSettings},
+    {label:'Check for Updates…',accelerator:'CmdOrCtrl+U',click:()=>checkForUpdates(true)},
     {label:'About Mint Internet Desktop',click:()=>dialog.showMessageBox(window || undefined,{
       type:'info',title:'About Mint Internet Desktop',message:'Mint Internet Desktop',detail:'Version '+app.getVersion()+'\nUpdates are distributed through GitHub Releases.'
     })},
+    {type:'separator'},
+    {label:'Quit Mint Internet Desktop',accelerator:'CmdOrCtrl+Q',click:()=>app.quit()}
   ];
-  if(['win32','darwin'].includes(process.platform)&&app.isPackaged)actions.push({label:'Start when I sign in',type:'checkbox',
-    checked:app.getLoginItemSettings().openAtLogin,click:item=>app.setLoginItemSettings({openAtLogin:item.checked})});
-  actions.push({type:'separator'},{label:'Quit Mint Internet',click:()=>app.quit()});
   return actions;
+}
+function trayImage(){
+  const size=22,base=icon.resize({width:size,height:size});
+  const bitmap=desktop.paintDot(base.toBitmap(),size,size,desktop.indicator(monitorStatus).level);
+  return nativeImage.createFromBitmap(bitmap,{width:size,height:size});
 }
 function refreshMenus(){
   if(tray){
     try{
+      tray.setImage(trayImage());
       tray.setToolTip('Mint Internet — Computer: '+monitorStatus.route+' | Gateway: '+monitorStatus.gateway);
       tray.setContextMenu(Menu.buildFromTemplate(menuTemplate()));
     }catch{try{tray.destroy();}catch{}tray=null;}
   }
-  Menu.setApplicationMenu(Menu.buildFromTemplate([{label:'Mint Internet',submenu:menuTemplate()},{role:'editMenu'},{role:'viewMenu',submenu:[{role:'reload'},{role:'resetZoom'},{role:'zoomIn'},{role:'zoomOut'}]}]));
+  Menu.setApplicationMenu(Menu.buildFromTemplate([{label:'Mint Internet',submenu:menuTemplate()},{role:'editMenu'},
+    {label:'View',submenu:[{role:'reload'},{role:'resetZoom'},{role:'zoomIn'},{role:'zoomOut'}]},
+    {label:'Window',submenu:[{role:'minimize'},{role:'close'}]}]));
 }
 function initTray(){
   try{
@@ -408,6 +504,20 @@ function installIPC(){
   handle('discover',async input=>{const gateway=core.gatewayOrigin(input||prefs.gateway);return {gateway,found:await core.discover(gateway)};});
   handle('connect',(gateway,password,remember)=>connect(gateway,password,remember===true));
   handle('forget',forget);
+  handle('reconnect',reconnect);
+  const settings=(name,fn)=>ipcMain.handle('settings:'+name,(event,...args)=>{
+    if(!settingsWindow||event.sender!==settingsWindow.webContents||event.senderFrame?.parent!==null||event.senderFrame.url!==settingsURL)
+      throw new Error('Access denied.');
+    return fn(...args);
+  });
+  settings('get',settingsSnapshot);
+  settings('set',changeSetting);
+  settings('action',async name=>{
+    if(name==='checkUpdates')await checkForUpdates(true);
+    else if(name==='history')await viewOutageHistory();
+    else if(name==='reconnect')await reconnect();
+    else throw new Error('Unknown action.');
+  });
 }
 if(!app.requestSingleInstanceLock()){app.quit();}
 else{
@@ -416,8 +526,8 @@ else{
   app.on('window-all-closed',()=>{if(!tray)app.quit();});
   app.on('before-quit',event=>{
     if(quitting)return;
-    event.preventDefault();quitting=true;clearInterval(pollTimer);
-    resetBackend().finally(()=>app.quit());
+    event.preventDefault();saveWindowState();quitting=true;clearInterval(pollTimer);
+    Promise.allSettled([windowSave,desktopSave,monitorSave,resetBackend()]).finally(()=>app.quit());
   });
   app.whenReady().then(async()=>{
     app.setAppUserModelId('com.techkodeninja.mintinternetdesktop');
@@ -433,6 +543,16 @@ else{
     try{monitorSettings=monitoring.normalize(JSON.parse(await fs.readFile(monitorSettingsPath,'utf8')));}
     catch{monitorSettings=monitoring.normalize();}
     if(!monitorSettings.enabled)monitorStatus={route:'Paused',gateway:'Paused'};
+    desktopSettingsPath=path.join(dir,'desktop-settings.json');
+    try{desktopSettings=desktop.normalize(JSON.parse(await fs.readFile(desktopSettingsPath,'utf8')));}
+    catch{desktopSettings=desktop.normalize();}
+    windowStatePath=path.join(dir,'window-state.json');
+    try{windowState=JSON.parse(await fs.readFile(windowStatePath,'utf8'));}catch{windowState=null;}
+    startHidden=desktopSettings.startMinimized;
+    nativeTheme.themeSource=desktopSettings.theme;
+    nativeTheme.on('updated',applyDashboardTheme);
+    loginItem=startup.create({app});
+    await loginItem.refresh().catch(()=>{});
     partition=session.fromPartition('mint-desktop');
     await partition.setProxy({mode:'direct'});
     partition.setPermissionRequestHandler((_wc,_permission,callback)=>callback(false));
@@ -450,14 +570,18 @@ else{
     partition.webRequest.onCompleted(details=>{
       if(origin&&details.url===origin+'/api/v1/auth/logout'&&details.method==='POST'&&details.statusCode===200)logoutRequested=true;
     });
-    installIPC();createWindow();initTray();
+    installIPC();initTray();createWindow();
     scheduleMonitoring();
     setTimeout(()=>checkForUpdates(false),12000).unref();
     if(prefs.secret&&secureAvailable()){
       try{
         const password=safeStorage.decryptString(Buffer.from(prefs.secret,'base64'));
         await connect(prefs.gateway,password,true);
-      }catch{describe('Automatic sign-in failed. Enter your gateway admin password to reconnect.',true);}
+      }catch(error){
+        describe('Automatic sign-in failed. '+desktop.friendlyError(error),true);
+        if(window&&!window.isVisible()&&Notification.isSupported())
+          new Notification({title:'Mint Internet Desktop',body:'Automatic sign-in failed. Open the app to reconnect.'}).show();
+      }
     }
   }).catch(()=>{app.quit();});
 }
