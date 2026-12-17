@@ -10,6 +10,7 @@ const setupURL=pathToFileURL(setupPath).href;
 let window,tray,prefsPath,prefs,backend=null,origin=null,token=null,partition=null,quitting=false,busy=false,pollBusy=false,lastOnline=null,logoutRequested=false;
 let state={busy:false,message:'',error:false};
 let updateBusy=false,availableUpdate=null,downloadedUpdate=null;
+let updateSettingsPath=null,updateSettings={automaticChecks:true};
 const iconPath=path.join(__dirname,'../assets/icon.b64');
 let icon;
 
@@ -134,6 +135,7 @@ function createWindow(){
 }
 function show(){if(window){window.show();window.focus();}else createWindow();}
 async function checkForUpdates(manual=false) {
+  if(!manual && !updateSettings.automaticChecks) return;
   if(updateBusy) return;
   updateBusy=true;
   try {
@@ -167,7 +169,14 @@ async function promptForUpdate() {
   });
   if(choice.response!==0)return;
   try {
-    const destination=await updates.download(asset);
+    let lastPercent=-1;
+    if(window && !window.isDestroyed()) window.setProgressBar(0.01);
+    const destination=await updates.download(asset,progress=>{
+      if(progress.percent!==null && progress.percent!==lastPercent) {
+        lastPercent=progress.percent;
+        if(window && !window.isDestroyed()) window.setProgressBar(progress.percent/100);
+      }
+    });
     downloadedUpdate=destination;
     const result=await dialog.showMessageBox(window || undefined,{
       type:'question',buttons:['Install Now','Later'],defaultId:0,cancelId:1,
@@ -185,6 +194,8 @@ async function promptForUpdate() {
     } else shell.showItemInFolder(destination);
   } catch(error) {
     await dialog.showMessageBox(window || undefined,{type:'error',message:'Could not download or open the update',detail:error.message});
+  } finally {
+    if(window && !window.isDestroyed()) window.setProgressBar(-1);
   }
 }
 function menuTemplate(){
@@ -193,6 +204,15 @@ function menuTemplate(){
     {label:'Change gateway / sign in',click:async()=>{if(!busy){await resetBackend();describe();setupOpen();}}},
     {label:'Forget saved password',click:()=>forget().catch(error=>describe(error.message,true))},
     {label:'Check for Updates…',click:()=>checkForUpdates(true)},
+    {label:'Automatically check for updates',type:'checkbox',checked:updateSettings.automaticChecks,click:async item=>{
+      updateSettings.automaticChecks=item.checked;
+      try { await fs.writeFile(updateSettingsPath,JSON.stringify(updateSettings),{mode:0o600}); }
+      catch(error) { await dialog.showMessageBox(window || undefined,{type:'warning',message:'Unable to save update preference',detail:error.message}); }
+      initTray();
+    }},
+    {label:'About Mint Internet Desktop',click:()=>dialog.showMessageBox(window || undefined,{
+      type:'info',title:'About Mint Internet Desktop',message:'Mint Internet Desktop',detail:'Version '+app.getVersion()+'\\nUpdates are distributed through GitHub Releases.'
+    })},
   ];
   if(['win32','darwin'].includes(process.platform)&&app.isPackaged)actions.push({label:'Start when I sign in',type:'checkbox',
     checked:app.getLoginItemSettings().openAtLogin,click:item=>app.setLoginItemSettings({openAtLogin:item.checked})});
@@ -252,6 +272,11 @@ else{
     icon=nativeImage.createFromBuffer(Buffer.from((await fs.readFile(iconPath,'utf8')).trim(),'base64'));
     const dir=app.getPath('userData');await fs.mkdir(dir,{recursive:true,mode:0o700});
     prefsPath=path.join(dir,'desktop-prefs.json');prefs=await core.readPrefs(prefsPath);
+    updateSettingsPath=path.join(dir,'update-settings.json');
+    try {
+      const saved=JSON.parse(await fs.readFile(updateSettingsPath,'utf8'));
+      updateSettings.automaticChecks=saved.automaticChecks!==false;
+    } catch { updateSettings.automaticChecks=true; }
     partition=session.fromPartition('mint-desktop');
     await partition.setProxy({mode:'direct'});
     partition.setPermissionRequestHandler((_wc,_permission,callback)=>callback(false));
