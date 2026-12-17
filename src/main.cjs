@@ -5,6 +5,7 @@ const fs=require('node:fs/promises');
 const {pathToFileURL}=require('node:url');
 const core=require('./core.cjs');
 const updates=require('./updates.cjs');
+const wifiControls=require('./wifi.cjs');
 const setupPath=path.join(__dirname,'setup.html');
 const setupURL=pathToFileURL(setupPath).href;
 let window,tray,prefsPath,prefs,backend=null,origin=null,token=null,partition=null,quitting=false,busy=false,pollBusy=false,lastOnline=null,logoutRequested=false;
@@ -198,11 +199,56 @@ async function promptForUpdate() {
     if(window && !window.isDestroyed()) window.setProgressBar(-1);
   }
 }
+async function manageGatewayWifi(){
+  if(!origin||!token||busy){
+    await dialog.showMessageBox(window || undefined,{type:'info',message:'Connect to the gateway first',detail:'Sign in with the gateway admin password to manage Wi-Fi.'});
+    return;
+  }
+  const activeOrigin=origin,activeToken=token;
+  try{
+    const route='/api/v1/connections/mint/wifi';
+    const headers={Cookie:'mint_session='+activeToken};
+    const response=await core.localRequest(activeOrigin,route,{headers,timeout:15000});
+    if(response.status!==200)throw new Error(response.status===403?'Gateway Wi-Fi management is not available for this connection.':'Unable to read gateway Wi-Fi settings (HTTP '+response.status+').');
+    const current=JSON.parse(response.body);
+    const states=wifiControls.radioState(current);
+    const label=states.map(x=>(x.band==='2.4ghz'?'2.4 GHz':'5 GHz')+': '+(x.enabled===null?'Unsupported':x.enabled?'On':'Off')).join('\\n');
+    const choice=await dialog.showMessageBox(window || undefined,{
+      type:'question',title:'Gateway Wi-Fi / UniFi mode',message:'Gateway Wi-Fi radio settings',
+      detail:label+'\\n\\nWi-Fi stays as configured until you explicitly apply a change. For UniFi access points, you can turn off both gateway radios while keeping Ethernet connected. This does not enable bridge mode.',
+      buttons:['Cancel','Enable both','Disable both (UniFi)','Toggle 2.4 GHz','Toggle 5 GHz'],defaultId:0,cancelId:0,noLink:true
+    });
+    const mode=[null,'on','off','2.4ghz','5.0ghz'][choice.response];
+    if(!mode)return;
+    const payload=wifiControls.updatePayload(current,mode);
+    if(!Object.keys(payload.radios).length){
+      await dialog.showMessageBox(window || undefined,{type:'info',message:'No changes needed',detail:'The requested radio settings are already active.'});
+      return;
+    }
+    const confirmation=await dialog.showMessageBox(window || undefined,{
+      type:'warning',title:'Confirm gateway Wi-Fi change',message:'Apply changes to the gateway radios?',
+      detail:'Changing Wi-Fi can disconnect wireless clients. Verify your computer has Ethernet access through UniFi before disabling the gateway radios.\\n\\n'+Object.entries(payload.radios).map(([band,on])=>band+': '+(on?'Enable':'Disable')).join('\\n'),
+      buttons:['Cancel','Apply changes'],defaultId:0,cancelId:0,noLink:true
+    });
+    if(confirmation.response!==1)return;
+    if(origin!==activeOrigin||token!==activeToken)throw new Error('Gateway session changed. Reopen Wi-Fi settings.');
+    const result=await core.localRequest(activeOrigin,route,{method:'POST',headers:{...headers,'Content-Type':'application/json','X-Mint-Action':'confirmed'},body:JSON.stringify(payload),timeout:25000});
+    const body=JSON.parse(result.body);
+    if(result.status!==200)throw new Error(body.error||'Gateway rejected Wi-Fi changes (HTTP '+result.status+').');
+    if(body.status!=='verified')throw new Error('Gateway did not confirm radio settings. Reload settings before retrying.');
+    const actual=wifiControls.radioState(body.wifi);
+    if(Object.entries(payload.radios).some(([band,enabled])=>actual.find(x=>x.band===band)?.enabled!==enabled))throw new Error('Gateway readback does not match the requested radio settings.');
+    await dialog.showMessageBox(window || undefined,{type:'info',message:'Gateway Wi-Fi changes verified',detail:'The gateway confirmed the new radio settings.'});
+  }catch(error){
+    await dialog.showMessageBox(window || undefined,{type:'warning',message:'Gateway Wi-Fi settings unavailable',detail:error.message});
+  }
+}
 function menuTemplate(){
   const actions=[
     {label:'Open Mint Internet',click:show},
     {label:'Change gateway / sign in',click:async()=>{if(!busy){await resetBackend();describe();setupOpen();}}},
     {label:'Forget saved password',click:()=>forget().catch(error=>describe(error.message,true))},
+    {label:'Gateway Wi-Fi / UniFi mode…',click:()=>manageGatewayWifi()},
     {label:'Check for Updates…',click:()=>checkForUpdates(true)},
     {label:'Automatically check for updates',type:'checkbox',checked:updateSettings.automaticChecks,click:async item=>{
       updateSettings.automaticChecks=item.checked;
