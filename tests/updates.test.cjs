@@ -22,3 +22,9 @@ test('only selects matching trusted installer',()=>{
   assert.equal(updates.selectAsset(assets,'linux','arm64'),null);
   assert.equal(updates.selectAsset([{...assets[0],browser_download_url:'https://evil.example/app.exe'}],'win32','x64'),null);
 });
+
+test('versions in 0.0.x are ordered correctly',()=>{
+  assert.equal(updates.newer('v0.0.5','0.0.4'),true);
+  assert.equal(updates.newer('v0.0.4','0.0.5'),false);
+  assert.equal(updates.newer('v0.0.10','0.0.9'),true);
+});
