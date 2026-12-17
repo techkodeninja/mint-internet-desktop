@@ -55,6 +55,7 @@ test('login verifies the upstream outcome and accepts only the opaque session co
     await assert.rejects(c.login(origin,'wrong'),/rejected/);
     assert.equal(await c.login(origin,'test-only'),token);
     assert.throws(()=>c.sessionToken('mint_session=bad'));
+    await assert.rejects(c.localRequest('http://192.168.12.1:80','/healthz'),/Invalid local monitor/);
   }finally{server.closeAllConnections();await new Promise(resolve=>server.close(resolve));}
 });
 test('backend startup handshake and shutdown over the parent pipe',async()=>{

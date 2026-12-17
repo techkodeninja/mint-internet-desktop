@@ -6,7 +6,7 @@ const {pathToFileURL}=require('node:url');
 const core=require('./core.cjs');
 const setupPath=path.join(__dirname,'setup.html');
 const setupURL=pathToFileURL(setupPath).href;
-let window,tray,prefsPath,prefs,backend=null,origin=null,token=null,partition=null,quitting=false,busy=false,pollBusy=false,lastOnline=null;
+let window,tray,prefsPath,prefs,backend=null,origin=null,token=null,partition=null,quitting=false,busy=false,pollBusy=false,lastOnline=null,logoutRequested=false;
 let state={busy:false,message:'',error:false};
 const iconPath=path.join(__dirname,'../assets/icon.b64');
 let icon;
@@ -15,15 +15,15 @@ function describe(message='',error=false){
   state={busy,message,error};
   if(window&&!window.isDestroyed()) window.webContents.send('desktop:state',state);
 }
-function setupOpen(){
-  if(window&&!window.isDestroyed()){window.loadFile(setupPath).catch(()=>{});window.show();}
+function setupOpen(visible=true){
+  if(window&&!window.isDestroyed()){window.loadFile(setupPath).catch(()=>{});if(visible)window.show();}
 }
 function validSender(event){
   return window&&event.sender===window.webContents&&event.senderFrame?.parent===null&&event.senderFrame.url===setupURL;
 }
 function secureAvailable(){try{return core.secureBackend(safeStorage,process.platform);}catch{return false;}}
 async function resetBackend(){
-  const old=backend;backend=null;origin=null;token=null;lastOnline=null;
+  const old=backend;backend=null;origin=null;token=null;lastOnline=null;logoutRequested=false;
   if(partition) await partition.clearStorageData({storages:['cookies']}).catch(()=>{});
   await core.stopBackend(old);
 }
@@ -50,7 +50,7 @@ async function connect(gateway,password,remember){
     backend=child.proc;origin=child.origin;
     describe('Verifying your gateway password…');
     token=await core.login(origin,password);
-    await partition.cookies.set({url:origin,name:'mint_session',value:token,path:'/',httpOnly:true,sameSite:'strict'});
+    await setSession(token);
     // Store the password only after live gateway authentication and explicit opt-in.
     prefs={gateway,secret:null};
     let storageWarning='';
@@ -71,6 +71,38 @@ async function connect(gateway,password,remember){
     throw error;
   }finally{busy=false;describe(state.error?state.message:'',state.error);}
 }
+async function setSession(value){
+  await partition.cookies.set({url:origin,name:'mint_session',value,path:'/',httpOnly:true,sameSite:'strict'});
+}
+async function handleLoginPage(){
+  if(busy||!origin)return;
+  const visible=window.isVisible();
+  if(logoutRequested){
+    busy=true;logoutRequested=false;
+    try{
+      prefs={gateway:prefs.gateway,secret:null};
+      await core.writePrefs(prefsPath,prefs).catch(()=>{});
+      await resetBackend();
+      describe('Signed out.');setupOpen(visible);
+    }finally{busy=false;describe(state.message,state.error);}
+    return;
+  }
+  // An expired local dashboard session is not a request to stop monitoring or
+  // erase the saved key. Renew it only with an explicitly remembered password.
+  busy=true;describe('Renewing the gateway session…');
+  try{
+    if(!prefs.secret||!secureAvailable())throw new Error();
+    const password=safeStorage.decryptString(Buffer.from(prefs.secret,'base64'));
+    token=await core.login(origin,password);
+    await setSession(token);
+    await window.loadURL(origin+'/');
+    describe();
+  }catch{
+    token=null;
+    describe('Session expired. Sign in again to manage the gateway.',true);
+    setupOpen(visible);
+  }finally{busy=false;describe(state.message,state.error);}
+}
 async function forget(){
   if(busy)throw new Error('Wait for the connection to finish.');
   prefs={gateway:prefs.gateway,secret:null};
@@ -86,17 +118,12 @@ function createWindow(){
     title:'Mint Internet Desktop',backgroundColor:'#101c19',icon,
     webPreferences:{preload:path.join(__dirname,'preload.cjs'),session:partition,contextIsolation:true,nodeIntegration:false,sandbox:true,webSecurity:true}});
   window.webContents.setWindowOpenHandler(({url})=>{if(externalURL(url))shell.openExternal(url).catch(()=>{});return{action:'deny'};});
-  const guard=(event,url)=>{if(!core.allowedNavigation(url,setupURL,origin)){event.preventDefault();}};
+  const guard=(event,url)=>{if(!core.allowedNavigation(event.url||url,setupURL,origin)){event.preventDefault();}};
   window.webContents.on('will-navigate',guard);
   window.webContents.on('will-redirect',guard);
   window.webContents.on('will-attach-webview',event=>event.preventDefault());
   window.webContents.on('did-navigate',(_event,url)=>{
-    // Explicit dashboard logout and expired sessions return to the desktop sign-in.
-    if(!busy&&origin&&url===origin+'/login'){
-      prefs={gateway:prefs.gateway,secret:null};
-      core.writePrefs(prefsPath,prefs).catch(()=>{});
-      resetBackend().then(()=>{describe('Sign in again to manage your gateway.');setupOpen();});
-    }
+    if(!busy&&origin&&url===origin+'/login')handleLoginPage().catch(()=>setupOpen());
   });
   window.on('close',event=>{if(!quitting&&tray){event.preventDefault();window.hide();}});
   window.on('closed',()=>{window=null;});
@@ -129,9 +156,10 @@ async function poll(){
   pollBusy=true;
   const currentOrigin=origin;
   try{
-    const r=await fetch(currentOrigin+'/api/v1/connections/mint/status',{headers:{Cookie:'mint_session='+token},redirect:'error',signal:AbortSignal.timeout(5000)});
-    if(!r.ok)return;
-    const data=await r.json();
+    const r=await core.localRequest(currentOrigin,'/api/v1/connections/mint/status',{headers:{Cookie:'mint_session='+token},timeout:5000});
+    if(r.status===401&&origin===currentOrigin){await handleLoginPage();return;}
+    if(r.status!==200)return;
+    const data=JSON.parse(r.body);
     if(origin!==currentOrigin||data.stale||typeof data.latest?.online!=='boolean')return;
     const online=data.latest.online;
     tray?.setToolTip('Mint Internet — '+(online?'Online':'Offline'));
@@ -168,6 +196,7 @@ else{
     const dir=app.getPath('userData');await fs.mkdir(dir,{recursive:true,mode:0o700});
     prefsPath=path.join(dir,'desktop-prefs.json');prefs=await core.readPrefs(prefsPath);
     partition=session.fromPartition('mint-desktop');
+    await partition.setProxy({mode:'direct'});
     partition.setPermissionRequestHandler((_wc,_permission,callback)=>callback(false));
     partition.setPermissionCheckHandler(()=>false);
     // Only the setup page and the locally spawned monitor may perform network loads.
@@ -179,6 +208,9 @@ else{
         allowed=Boolean(origin&&url.origin===origin)||url.protocol==='file:'&&details.url.startsWith(root);
       }catch{}
       callback({cancel:!allowed});
+    });
+    partition.webRequest.onCompleted(details=>{
+      if(origin&&details.url===origin+'/api/v1/auth/logout'&&details.method==='POST'&&details.statusCode===200)logoutRequested=true;
     });
     installIPC();createWindow();initTray();
     const interval=setInterval(poll,30000);interval.unref();

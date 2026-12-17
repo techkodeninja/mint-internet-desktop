@@ -44,24 +44,39 @@ async function writePrefs(file,prefs){
   try{await fs.writeFile(tmp,JSON.stringify(prefs),{mode:0o600,flag:'wx'});await fs.rename(tmp,file);}
   finally{await fs.rm(tmp,{force:true}).catch(()=>{});}
 }
+function localRequest(origin,route,{method='GET',headers={},body,timeout=10000}={}){
+  const url=new URL(origin+route);
+  if(url.protocol!=='http:'||url.hostname!=='127.0.0.1'||!url.port||url.origin!==origin)
+    return Promise.reject(new Error('Invalid local monitor address.'));
+  return new Promise((resolve,reject)=>{
+    const req=http.request(url,{method,headers:{...headers,...(body?{'Content-Length':Buffer.byteLength(body)}:{})},agent:false,timeout},res=>{
+      let data=[],size=0;
+      res.on('data',chunk=>{size+=chunk.length;if(size>1024*1024){req.destroy();reject(new Error('Monitor response too large.'));}else data.push(chunk);});
+      res.on('end',()=>resolve({status:res.statusCode,headers:res.headers,body:Buffer.concat(data).toString('utf8')}));
+      res.on('error',reject);
+    });
+    req.on('timeout',()=>req.destroy(new Error('The local monitor timed out.')));
+    req.on('error',reject);
+    req.end(body);
+  });
+}
 async function login(origin,password){
-  const response=await fetch(origin+'/api/v1/auth/login',{method:'POST',redirect:'error',
-    headers:{'Content-Type':'application/json','X-Mint-Action':'confirmed'},body:JSON.stringify({username:'admin',password}),
-    signal:AbortSignal.timeout(15000)});
-  if(!response.ok){
+  const response=await localRequest(origin,'/api/v1/auth/login',{method:'POST',timeout:15000,
+    headers:{'Content-Type':'application/json','X-Mint-Action':'confirmed'},body:JSON.stringify({username:'admin',password})});
+  if(response.status!==200){
     if(response.status===401) throw new Error('The gateway rejected your admin password.');
     if(response.status===429) throw new Error('Too many attempts. Wait one minute before trying again.');
     if(response.status===503) throw new Error('Gateway is unreachable or does not support the TMI login API. Check the address and network.');
     throw new Error('Could not sign in to the local monitor.');
   }
-  return sessionToken(response.headers.get('set-cookie'));
+  return sessionToken(response.headers['set-cookie']?.[0]);
 }
 function discover(origin){
   // Probe only the explicitly chosen private address; never scan other hosts.
   return new Promise(resolve=>{
     const url=new URL(origin+'/TMI/v1/gateway?get=signal');
     const transport=url.protocol==='https:'?require('node:https'):http;
-    const req=transport.get(url,{timeout:3000,headers:{Accept:'application/json'}},res=>{
+    const req=transport.get(url,{agent:false,timeout:3000,headers:{Accept:'application/json'}},res=>{
       if(res.statusCode!==200){res.resume();resolve(false);return;}
       let data='',size=0;
       res.on('data',chunk=>{size+=chunk.length;if(size>65536){req.destroy();resolve(false);}else data+=chunk.toString('utf8');});
@@ -103,4 +118,4 @@ async function stopBackend(proc){
     proc.stdin.end();
   });
 }
-module.exports={gatewayOrigin,gatewayId,allowedNavigation,sessionToken,secureBackend,readPrefs,writePrefs,login,discover,startBackend,stopBackend};
+module.exports={gatewayOrigin,gatewayId,allowedNavigation,sessionToken,secureBackend,readPrefs,writePrefs,login,localRequest,discover,startBackend,stopBackend};
