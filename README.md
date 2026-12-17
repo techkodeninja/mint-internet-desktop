@@ -39,7 +39,7 @@ npm run setup
 npm start
 ```
 
-`npm run setup` fetches the exact upstream commit in `backend-source.json` into `vendor/mint-internet`. The upstream server remains the source of truth for the dashboard and gateway API. The desktop includes a small launch adapter and portable probe adapters rather than duplicating the web app. Update the pinned commit deliberately and rerun tests when upgrading.
+`npm run setup` fetches the exact upstream commit in `backend-source.json` into `vendor/mint-internet`. The pinned backend must include gateway-password authentication (introduced in upstream PR #9). The upstream server remains the source of truth for the dashboard and gateway API. The desktop includes a small launch adapter and portable probe adapters rather than duplicating the web app. Update the pinned commit deliberately and rerun tests when upgrading.
 
 For local tests:
 

@@ -21,6 +21,8 @@ from portable import install
 def main():
     if len(sys.argv)!=3:
         raise SystemExit("usage: launch.py GATEWAY_ORIGIN DATA_DIRECTORY")
+    if "auth_gateway" not in Settings.__dataclass_fields__:
+        raise SystemExit("Incompatible Mint Internet backend: gateway authentication is required. Run npm run setup to fetch the pinned backend.")
     gateway=sys.argv[1]
     if not local_gateway(gateway):
         raise SystemExit("A local IPv4 gateway is required")
@@ -37,6 +39,8 @@ def main():
     # The generated directory never contains a dotenv file; reject rather than load one.
     if (data/".env").exists(): raise SystemExit("Remove the unexpected .env file from the desktop data directory.")
     settings=Settings.load()
+    if settings.auth_gateway != "mint":
+        raise SystemExit("The desktop backend must use gateway authentication.")
     settings=replace(settings,bind="127.0.0.1",secure_cookie=False)
     install()
     storage=Storage(settings.db)

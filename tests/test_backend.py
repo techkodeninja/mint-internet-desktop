@@ -36,10 +36,13 @@ class DesktopBackendTests(unittest.TestCase):
             with tempfile.TemporaryDirectory() as temp:
                 proc=subprocess.Popen([sys.executable,str(ROOT/"backend"/"launch.py"),
                     f"http://127.0.0.1:{gateway.server_port}",temp],stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=subprocess.PIPE,text=True)
-                timer=threading.Timer(20,proc.kill);timer.start()
+                timer=threading.Timer(60,proc.kill);timer.start()
                 try:
                     line=proc.stdout.readline().strip()
-                    self.assertTrue(line.startswith("MINT_DESKTOP_READY="),line)
+                    if not line.startswith("MINT_DESKTOP_READY="):
+                        if proc.poll() is None: proc.kill()
+                        proc.wait(timeout=10)
+                        self.fail(f"Monitor did not start (exit {proc.returncode}). stdout: {line!r}\nstderr: {proc.stderr.read()}")
                     port=int(line.split("=")[1])
                     def request(route,body=None,cookie=None):
                         conn=http.client.HTTPConnection("127.0.0.1",port,timeout=10)

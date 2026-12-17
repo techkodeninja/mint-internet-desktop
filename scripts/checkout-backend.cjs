@@ -9,3 +9,6 @@ mkdirSync(dir,{recursive:true});
 if(!existsSync(path.join(dir,'.git'))) run(['init']);
 run(['fetch','--depth=1',source.repository,source.commit]);
 run(['checkout','--detach','FETCH_HEAD']);
+const actual=execFileSync('git',['rev-parse','HEAD'],{cwd:dir,encoding:'utf8'}).trim();
+if(actual!==source.commit)throw new Error("Backend checkout does not match the pinned commit");
+console.log("Verified backend revision: "+actual);
