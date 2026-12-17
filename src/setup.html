@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'self'; script-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'">
+  <title>Connect to Mint Internet</title>
+  <link rel="stylesheet" href="setup.css">
+  <script defer src="setup.js"></script>
+</head>
+<body>
+  <main>
+    <section class="welcome">
+      <div class="brand"><span class="mark" aria-hidden="true"><i></i><i></i><i></i></span><span>Mint Internet <small>Desktop</small></span></div>
+      <div class="welcome-copy">
+        <h1>Gateway<br><span>monitoring</span></h1>
+        <p>Monitor your connection, check speed and signal, and manage your Mint gateway directly from your desktop.</p>
+      </div>
+      <div class="network-art" aria-hidden="true"><div class="halo"></div><div class="halo inner"></div><div class="gateway"><span></span><span></span><span></span></div><i class="node a"></i><i class="node b"></i><i class="node c"></i></div>
+      <p class="local"><span></span> Local connection · No cloud account required</p>
+    </section>
+    <section class="signin">
+      <h2>Connect your gateway</h2>
+      <p class="description">Use the admin password printed on your gateway or the one you changed it to. This is not your Wi-Fi password.</p>
+      <form id="connect-form">
+        <label for="gateway">Gateway address</label>
+        <div class="address"><input id="gateway" name="gateway" type="text" value="192.168.12.1" autocomplete="off" spellcheck="false" required><button id="detect" type="button" class="secondary">Check</button></div>
+        <label for="password">Gateway admin password</label>
+        <div class="password"><input id="password" name="password" type="password" autocomplete="current-password" maxlength="256" required><button type="button" id="reveal" class="reveal" aria-label="Show password">Show</button></div>
+        <label class="remember"><input type="checkbox" id="remember"> Remember password on this device</label>
+        <p class="hint" id="remember-hint">Uses your operating system’s protected password storage.</p>
+        <p id="status" role="status" aria-live="polite" hidden></p>
+        <button type="submit" id="connect" class="primary">Connect gateway</button>
+        <button type="button" id="forget" class="link" hidden>Forget saved password</button>
+      </form>
+      <p class="note">Keep your computer on a trusted network that can reach the gateway.</p>
+    </section>
+  </main>
+</body>
+</html>

@@ -1,0 +1,224 @@
+'use strict';
+const {app,BrowserWindow,Menu,Tray,Notification,ipcMain,safeStorage,session,nativeImage,shell}=require('electron');
+const path=require('node:path');
+const fs=require('node:fs/promises');
+const {pathToFileURL}=require('node:url');
+const core=require('./core.cjs');
+const setupPath=path.join(__dirname,'setup.html');
+const setupURL=pathToFileURL(setupPath).href;
+let window,tray,prefsPath,prefs,backend=null,origin=null,token=null,partition=null,quitting=false,busy=false,pollBusy=false,lastOnline=null,logoutRequested=false;
+let state={busy:false,message:'',error:false};
+const iconPath=path.join(__dirname,'../assets/icon.b64');
+let icon;
+
+function describe(message='',error=false){
+  state={busy,message,error};
+  if(window&&!window.isDestroyed()) window.webContents.send('desktop:state',state);
+}
+function setupOpen(visible=true){
+  if(window&&!window.isDestroyed()){window.loadFile(setupPath).catch(()=>{});if(visible)window.show();}
+}
+function validSender(event){
+  return window&&event.sender===window.webContents&&event.senderFrame?.parent===null&&event.senderFrame.url===setupURL;
+}
+function secureAvailable(){try{return core.secureBackend(safeStorage,process.platform);}catch{return false;}}
+async function resetBackend(){
+  const old=backend;backend=null;origin=null;token=null;lastOnline=null;logoutRequested=false;
+  if(partition) await partition.clearStorageData({storages:['cookies']}).catch(()=>{});
+  await core.stopBackend(old);
+}
+function backendCommand(gateway,data){
+  if(app.isPackaged)return [path.join(process.resourcesPath,'mint-backend',process.platform==='win32'?'mint-backend.exe':'mint-backend'),[gateway,data]];
+  const launch=path.join(__dirname,'../backend/launch.py');
+  return process.platform==='win32'?['py',['-3',launch,gateway,data]]:['python3',[launch,gateway,data]];
+}
+async function connect(gateway,password,remember){
+  if(busy)throw new Error('A connection is already in progress.');
+  gateway=core.gatewayOrigin(gateway);
+  if(typeof password!=='string'||password.length<1||password.length>256)throw new Error('Enter your gateway admin password.');
+  busy=true;describe('Starting the local monitor…');
+  try{
+    await resetBackend();
+    const data=path.join(app.getPath('userData'),'gateways',core.gatewayId(gateway));
+    await fs.mkdir(data,{recursive:true,mode:0o700});
+    const [command,args]=backendCommand(gateway,data);
+    const child=await core.startBackend(command,args,{cwd:data,onExit:proc=>{
+      if(backend!==proc)return;
+      backend=null;origin=null;token=null;lastOnline=null;
+      if(!quitting){describe('The local monitor stopped. Reconnect to restart it.',true);setupOpen();}
+    }});
+    backend=child.proc;origin=child.origin;
+    describe('Verifying your gateway password…');
+    token=await core.login(origin,password);
+    await setSession(token);
+    // Store the password only after live gateway authentication and explicit opt-in.
+    prefs={gateway,secret:null};
+    let storageWarning='';
+    if(remember){
+      try{
+        if(!secureAvailable())throw new Error();
+        prefs.secret=safeStorage.encryptString(password).toString('base64');
+      }catch{storageWarning='Could not use the OS password store. You will be asked for your password next time.';}
+    }
+    try{await core.writePrefs(prefsPath,prefs);}catch{storageWarning='Could not save desktop preferences.';}
+    if(storageWarning&&Notification.isSupported()) new Notification({title:'Mint Internet',body:storageWarning}).show();
+    await window.loadURL(origin+'/');
+    window.show();
+    return {ok:true,warning:storageWarning};
+  }catch(error){
+    await resetBackend();
+    describe(error.message||'Connection failed.',true);
+    throw error;
+  }finally{busy=false;describe(state.error?state.message:'',state.error);}
+}
+async function setSession(value){
+  await partition.cookies.set({url:origin,name:'mint_session',value,path:'/',httpOnly:true,sameSite:'strict'});
+}
+async function handleLoginPage(){
+  if(busy||!origin)return;
+  const visible=window.isVisible();
+  if(logoutRequested){
+    busy=true;logoutRequested=false;
+    try{
+      prefs={gateway:prefs.gateway,secret:null};
+      await core.writePrefs(prefsPath,prefs).catch(()=>{});
+      await resetBackend();
+      describe('Signed out.');setupOpen(visible);
+    }finally{busy=false;describe(state.message,state.error);}
+    return;
+  }
+  // An expired local dashboard session is not a request to stop monitoring or
+  // erase the saved key. Renew it only with an explicitly remembered password.
+  busy=true;describe('Renewing the gateway session…');
+  try{
+    if(!prefs.secret||!secureAvailable())throw new Error();
+    const password=safeStorage.decryptString(Buffer.from(prefs.secret,'base64'));
+    token=await core.login(origin,password);
+    await setSession(token);
+    await window.loadURL(origin+'/');
+    describe();
+  }catch{
+    token=null;
+    describe('Session expired. Sign in again to manage the gateway.',true);
+    setupOpen(visible);
+  }finally{busy=false;describe(state.message,state.error);}
+}
+async function forget(){
+  if(busy)throw new Error('Wait for the connection to finish.');
+  prefs={gateway:prefs.gateway,secret:null};
+  await core.writePrefs(prefsPath,prefs);
+  await resetBackend();
+  describe('Saved password removed.');setupOpen();
+}
+function externalURL(url){
+  try{const p=new URL(url);return p.protocol==='https:'&&(['www.speedtest.net','speedtest.net','www.ookla.com','ookla.com','github.com'].includes(p.hostname));}catch{return false;}
+}
+function createWindow(){
+  window=new BrowserWindow({width:1280,height:850,minWidth:760,minHeight:580,show:false,
+    title:'Mint Internet Desktop',backgroundColor:'#101c19',icon,
+    webPreferences:{preload:path.join(__dirname,'preload.cjs'),session:partition,contextIsolation:true,nodeIntegration:false,sandbox:true,webSecurity:true}});
+  window.webContents.setWindowOpenHandler(({url})=>{if(externalURL(url))shell.openExternal(url).catch(()=>{});return{action:'deny'};});
+  const guard=(event,url)=>{if(!core.allowedNavigation(event.url||url,setupURL,origin)){event.preventDefault();}};
+  window.webContents.on('will-navigate',guard);
+  window.webContents.on('will-redirect',guard);
+  window.webContents.on('will-attach-webview',event=>event.preventDefault());
+  window.webContents.on('did-navigate',(_event,url)=>{
+    if(!busy&&origin&&url===origin+'/login')handleLoginPage().catch(()=>setupOpen());
+  });
+  window.on('close',event=>{if(!quitting&&tray){event.preventDefault();window.hide();}});
+  window.on('closed',()=>{window=null;});
+  window.loadFile(setupPath);
+  window.once('ready-to-show',()=>window.show());
+}
+function show(){if(window){window.show();window.focus();}else createWindow();}
+function menuTemplate(){
+  const actions=[
+    {label:'Open Mint Internet',click:show},
+    {label:'Change gateway / sign in',click:async()=>{if(!busy){await resetBackend();describe();setupOpen();}}},
+    {label:'Forget saved password',click:()=>forget().catch(error=>describe(error.message,true))},
+  ];
+  if(['win32','darwin'].includes(process.platform)&&app.isPackaged)actions.push({label:'Start when I sign in',type:'checkbox',
+    checked:app.getLoginItemSettings().openAtLogin,click:item=>app.setLoginItemSettings({openAtLogin:item.checked})});
+  actions.push({type:'separator'},{label:'Quit Mint Internet',click:()=>app.quit()});
+  return actions;
+}
+function initTray(){
+  try{
+    tray=new Tray(icon.resize({width:22,height:22}));
+    tray.setToolTip('Mint Internet Desktop');
+    tray.setContextMenu(Menu.buildFromTemplate(menuTemplate()));
+    tray.on('click',show);
+  }catch{tray=null;}
+  Menu.setApplicationMenu(Menu.buildFromTemplate([{label:'Mint Internet',submenu:menuTemplate()},{role:'editMenu'},{role:'viewMenu',submenu:[{role:'reload'},{role:'resetZoom'},{role:'zoomIn'},{role:'zoomOut'}]}]));
+}
+async function poll(){
+  if(!origin||!token||pollBusy||busy)return;
+  pollBusy=true;
+  const currentOrigin=origin;
+  try{
+    const r=await core.localRequest(currentOrigin,'/api/v1/connections/mint/status',{headers:{Cookie:'mint_session='+token},timeout:5000});
+    if(r.status===401&&origin===currentOrigin){await handleLoginPage();return;}
+    if(r.status!==200)return;
+    const data=JSON.parse(r.body);
+    if(origin!==currentOrigin||data.stale||typeof data.latest?.online!=='boolean')return;
+    const online=data.latest.online;
+    tray?.setToolTip('Mint Internet — '+(online?'Online':'Offline'));
+    if(lastOnline!==null&&online!==lastOnline&&Notification.isSupported())new Notification({
+      title:online?'Internet connection restored':'Internet connection unavailable',
+      body:online?'Mint Internet probes are responding again.':'The monitor cannot reach its internet probe targets.'
+    }).show();
+    lastOnline=online;
+  }catch{}finally{pollBusy=false;}
+}
+function installIPC(){
+  const handle=(name,fn)=>ipcMain.handle('desktop:'+name,(event,...args)=>{
+    if(!validSender(event))throw new Error('Access denied.');
+    return fn(...args);
+  });
+  handle('state',()=>({...state,gateway:prefs.gateway,rememberAvailable:secureAvailable(),saved:!!prefs.secret}));
+  handle('discover',async input=>{const gateway=core.gatewayOrigin(input||prefs.gateway);return {gateway,found:await core.discover(gateway)};});
+  handle('connect',(gateway,password,remember)=>connect(gateway,password,remember===true));
+  handle('forget',forget);
+}
+if(!app.requestSingleInstanceLock()){app.quit();}
+else{
+  app.on('second-instance',show);
+  app.on('activate',show);
+  app.on('window-all-closed',()=>{if(!tray)app.quit();});
+  app.on('before-quit',event=>{
+    if(quitting)return;
+    event.preventDefault();quitting=true;
+    resetBackend().finally(()=>app.quit());
+  });
+  app.whenReady().then(async()=>{
+    app.setAppUserModelId('com.techkodeninja.mintinternetdesktop');
+    icon=nativeImage.createFromBuffer(Buffer.from((await fs.readFile(iconPath,'utf8')).trim(),'base64'));
+    const dir=app.getPath('userData');await fs.mkdir(dir,{recursive:true,mode:0o700});
+    prefsPath=path.join(dir,'desktop-prefs.json');prefs=await core.readPrefs(prefsPath);
+    partition=session.fromPartition('mint-desktop');
+    await partition.setProxy({mode:'direct'});
+    partition.setPermissionRequestHandler((_wc,_permission,callback)=>callback(false));
+    partition.setPermissionCheckHandler(()=>false);
+    // Only the setup page and the locally spawned monitor may perform network loads.
+    const root=pathToFileURL(__dirname+path.sep).href;
+    partition.webRequest.onBeforeRequest((details,callback)=>{
+      let allowed=false;
+      try{
+        const url=new URL(details.url);
+        allowed=Boolean(origin&&url.origin===origin)||url.protocol==='file:'&&details.url.startsWith(root);
+      }catch{}
+      callback({cancel:!allowed});
+    });
+    partition.webRequest.onCompleted(details=>{
+      if(origin&&details.url===origin+'/api/v1/auth/logout'&&details.method==='POST'&&details.statusCode===200)logoutRequested=true;
+    });
+    installIPC();createWindow();initTray();
+    const interval=setInterval(poll,30000);interval.unref();
+    if(prefs.secret&&secureAvailable()){
+      try{
+        const password=safeStorage.decryptString(Buffer.from(prefs.secret,'base64'));
+        await connect(prefs.gateway,password,true);
+      }catch{describe('Automatic sign-in failed. Enter your gateway admin password to reconnect.',true);}
+    }
+  }).catch(()=>{app.quit();});
+}

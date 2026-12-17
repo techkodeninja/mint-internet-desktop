@@ -1,3 +1,66 @@
 # Mint Internet Desktop
 
-Desktop companion to [Mint Internet](https://github.com/techkodeninja/mint-internet).
+A native Electron companion to [Mint Internet](https://github.com/techkodeninja/mint-internet) for Windows, macOS, and Linux. It launches the existing Python monitor privately on your own computer and reuses its dashboard, with no second password and no Docker requirement.
+
+## Getting started
+
+Installers are produced by the **Desktop builds** GitHub Actions workflow:
+- Windows x64: NSIS installer (.exe)
+- macOS: Apple silicon and Intel (.dmg)
+- Linux x64: AppImage
+
+Download the matching workflow artifact after the build succeeds, or use the installers attached to a tagged GitHub Release. The first builds are unsigned and not notarized; operating systems may show publisher or security warnings. Verify that the installer came from this repository. A packaged installer bundles the Python runtime. You do not need to install Node.js, Docker, or Python to use it. Linux AppImage may need the distribution's FUSE support.
+
+1. Open Mint Internet Desktop.
+2. Enter the configured private gateway IPv4 address (default `192.168.12.1`). **Check** probes only that address for the TMI signal API.
+3. Enter your **gateway admin password**, not your Wi-Fi password. No separate dashboard password or environment variables.
+4. Optionally choose **Remember password on this device**, then connect. The application will try to reconnect at the next launch if it can decrypt the saved password.
+
+The existing dashboard opens inside the desktop window. It includes signal and connection history, diagnostics, Wi-Fi/SSID and radio power controls, gateway management, and manual/scheduled Ookla speed tests (subject to the gateway firmware, platform and Ookla consent). When the platform supports a system tray icon, closing the window keeps the monitor running. The tray or app menu can reopen the dashboard, change gateways, forget saved passwords, or quit completely. Native notifications report changes in internet probe status. Packaged Windows and macOS builds also offer an opt-in startup menu item.
+
+## Local data and security
+
+- The backend listens on a randomly allocated loopback port only; it is not remotely accessible. The desktop creates an in-memory browser session and never disables Electron's sandbox or context isolation.
+- Credentials are verified directly using the gateway login API. The backend keeps the current management password in process memory while running. It does not write the new password to its gateway credential file.
+- Optional remembered passwords are encrypted via Electron safeStorage. On Linux, saving is disabled when an actual supported keyring is unavailable; insecure fallback is rejected. Windows uses OS user-account protection and macOS uses Keychain. This is not protection against another malicious app running as your user.
+- The password isn't embedded in config or passed as a process argument. Local history is stored in an application-data directory, separately per gateway. Switching gateway does not merge histories. Explicit sign-out/forget removes the saved password; the backend stops when you quit.
+- A new session requires a reachable, compatible gateway. If your gateway fails or the session expires, a new sign-in may be necessary; a remembered password is used to renew an expired local session when possible. Quit the app rather than only closing its window to end background monitoring.
+- A gateway often speaks plain HTTP on its LAN. Only connect on a trusted network. The project is independent; it is not affiliated with Mint Mobile or T-Mobile.
+- The desktop manages one active gateway at a time. For continuous remote or multiple-WAN monitoring, use the separate server project. Internet-probe IP and speed results reflect the computer's actual outbound route (including UniFi policy routing and failover), not necessarily its selected gateway.
+- No network-range scanning, remote-host mode, signed installers, or automatic application updates are included yet. Ping availability and parsing depend on the installed platform ping utility; unrecognized output remains unavailable. Ookla is downloaded only after the user's explicit consent by the existing monitor.
+
+## Development
+
+Requires Git, Node.js 22.12+ (24 recommended), and Python 3.12. From the repository:
+
+```bash
+npm ci
+npm run setup
+npm start
+```
+
+`npm run setup` fetches the exact upstream commit in `backend-source.json` into `vendor/mint-internet`. The upstream server remains the source of truth for the dashboard and gateway API. The desktop includes a small launch adapter and portable probe adapters rather than duplicating the web app. Update the pinned commit deliberately and rerun tests when upgrading.
+
+For local tests:
+
+```bash
+npm test
+python3 -m unittest discover -s tests -p 'test_*.py' -v
+```
+
+On Windows use `py -3` (or `python`) instead of `python3`. Tests simulate a gateway; no real Mint credentials are needed.
+
+Build a standalone installer on the corresponding OS:
+
+```bash
+python3 -m pip install pyinstaller==6.22.3
+python3 scripts/package-backend.py
+python3 scripts/smoke-bundle.py
+npm run dist
+```
+
+The workflow builds the backend and installers on platform-native runners, then uploads the output as artifacts. Push a matching version tag (for example `v0.1.0` with package version `0.1.0`) to publish the successful matrix's installers to GitHub Releases. Update the package version and lockfile before tagging.
+
+## Support
+
+Report desktop-specific issues in this repository. For firmware-specific API questions or web dashboard functionality, see the upstream Mint Internet project.
