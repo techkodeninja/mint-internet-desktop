@@ -4,6 +4,7 @@ import http.server
 import json
 import os
 from pathlib import Path
+import socketserver
 import sqlite3
 import subprocess
 import sys
@@ -30,12 +31,14 @@ class Gateway(http.server.BaseHTTPRequestHandler):
             self.reply(200,{"ssids":[{"ssidName":"Test gateway"}]})
         else:self.reply(404,{})
 
+class TestServer(http.server.ThreadingHTTPServer):
+    def server_bind(self):  # no reverse DNS lookup (slow on macOS)
+        socketserver.TCPServer.server_bind(self)
+        self.server_name,self.server_port=self.server_address[:2]
+
 class DesktopBackendTests(unittest.TestCase):
     def test_full_login_and_management(self):
-        import time;mark=[time.monotonic()]
-        def lap(label):
-            now=time.monotonic();print(f"TIMING {label}: {now-mark[0]:.1f}s",file=sys.stderr,flush=True);mark[0]=now
-        gateway=http.server.ThreadingHTTPServer(("127.0.0.1",0),Gateway);lap("test gateway bind")
+        gateway=TestServer(("127.0.0.1",0),Gateway)
         thread=threading.Thread(target=gateway.serve_forever,daemon=True);thread.start()
         try:
             with tempfile.TemporaryDirectory() as temp:
@@ -48,14 +51,14 @@ class DesktopBackendTests(unittest.TestCase):
                         if proc.poll() is None: proc.kill()
                         proc.wait(timeout=10)
                         self.fail(f"Monitor did not start (exit {proc.returncode}). stdout: {line!r}\nstderr: {proc.stderr.read()}")
-                    lap("monitor ready");port=int(line.split("=")[1])
+                    port=int(line.split("=")[1])
                     def request(route,body=None,cookie=None):
                         conn=http.client.HTTPConnection("127.0.0.1",port,timeout=10)
                         headers={"Content-Type":"application/json","X-Mint-Action":"confirmed"}
                         if cookie:headers["Cookie"]=cookie
                         try:
                             conn.request("GET" if body is None else "POST",route,None if body is None else json.dumps(body),headers)
-                            r=conn.getresponse();result=r.status,r.read(),r.getheader("Set-Cookie");lap(route);return result
+                            r=conn.getresponse();return r.status,r.read(),r.getheader("Set-Cookie")
                         finally:conn.close()
                     self.assertEqual(request("/healthz")[0],200)
                     self.assertEqual(request("/api/v1/settings")[0],401)
@@ -95,6 +98,16 @@ class DesktopBackendTests(unittest.TestCase):
                     for stream in (proc.stdin,proc.stdout,proc.stderr):stream.close()
         finally:
             gateway.shutdown();gateway.server_close();thread.join()
+
+class LaunchTests(unittest.TestCase):
+    def test_server_binds_without_a_name_lookup(self):
+        sys.path[:0]=[str(ROOT/"backend"),str(ROOT/"vendor"/"mint-internet")]
+        from launch import LoopbackServer
+        from unittest.mock import patch
+        with patch("socket.getfqdn",side_effect=AssertionError("name lookup")):
+            with LoopbackServer(("127.0.0.1",0),http.server.BaseHTTPRequestHandler) as server:
+                self.assertEqual(server.server_name,"127.0.0.1")
+                self.assertGreater(server.server_port,0)
 
 class PortableTests(unittest.TestCase):
     def test_windows_and_mac_ping_parsing(self):

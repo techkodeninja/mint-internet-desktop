@@ -96,7 +96,7 @@ async function download(asset,onProgress=()=>{},releaseAssets=[]) {
       else onProgress({bytes,total,percent:total>0?Math.min(100,Math.floor(bytes/total*100)):null});
     });
     await pipeline(response,fs.createWriteStream(destination,{flags:'wx',mode:0o600}));
-    // Releases from v0.0.9 publish checksums; older ones have none to compare.
+    // Releases from v0.1.0 publish checksums; older ones have none to compare.
     const sums=releaseAssets.find(a=>a.name===CHECKSUMS&&trusted(a));
     if(sums) await verify(destination,checksumFor(await readText(sums.browser_download_url),filename));
     if(platformIsLinux()) await fsp.chmod(destination,0o700);

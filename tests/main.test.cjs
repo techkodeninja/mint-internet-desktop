@@ -40,7 +40,7 @@ async function launch(saved){
   const image={resize:()=>image,toBitmap:()=>Buffer.alloc(22*22*4),toPNG:()=>Buffer.alloc(8)};
   const electron={
     app:Object.assign(app,{isPackaged:false,requestSingleInstanceLock:()=>true,whenReady:()=>Promise.resolve(),isReady:()=>true,
-      getPath:()=>dir,getName:()=>'mint-internet-desktop',getVersion:()=>'0.0.9',setAppUserModelId(){},quit:()=>{quits++;}}),
+      getPath:()=>dir,getName:()=>'mint-internet-desktop',getVersion:()=>'0.1.0',setAppUserModelId(){},quit:()=>{quits++;}}),
     BrowserWindow:Window,
     Menu:{buildFromTemplate:t=>t,setApplicationMenu:t=>{menu=t;}},
     Tray:class extends EventEmitter{setImage(){}setToolTip(){}setContextMenu(){}},
@@ -77,7 +77,7 @@ test('settings window saves preferences and rejects other senders',async()=>{
     run.item('Settings…').click();await pause();
     const settings=run.windows[1],call=(name,...args)=>run.handlers['settings:'+name](run.event(settings),...args);
     let state=await call('get');
-    assert.equal(state.version,'0.0.9');
+    assert.equal(state.version,'0.1.0');
     assert.equal(state.general.closeToTray,true);
     assert.equal(state.general.startupSupported,false);
     state=await call('set','general','theme','light');

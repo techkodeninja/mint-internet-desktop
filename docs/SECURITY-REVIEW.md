@@ -1,4 +1,4 @@
-# Security and dependency review (v0.0.9)
+# Security and dependency review (v0.1.0)
 
 A code review by the development assistant, not an independent audit.
 
@@ -7,7 +7,7 @@ A code review by the development assistant, not an independent audit.
 - Sandbox, context isolation, no Node integration; navigation, popups, webviews and permissions denied.
 - IPC checks the sending window, frame and URL; the dashboard gets no bridge.
 - Passwords only stored through the operating system's protected storage.
-- Added in v0.0.9: Electron fuses disable run-as-Node, `NODE_OPTIONS` and inspect arguments, and load only from the app archive; updates are compared with published checksums.
+- Added before v0.1.0: Electron fuses disable run-as-Node, `NODE_OPTIONS` and inspect arguments, and load only from the app archive; updates are compared with published checksums.
 
 ## Open risks
 - No publisher signatures. Checksums come from the same release as the installers, so they do not protect against a compromised repository or account.

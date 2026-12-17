@@ -6,6 +6,6 @@
 - [ ] Check tray, startup at login and settings on each operating system you can reach.
 - [ ] Upgrade from the previous release and confirm settings survive.
 - [ ] `npm audit --omit=dev` is clean.
-- [ ] Merge, then tag the merge commit `vX.Y.Z` and push the tag (**publishes immediately**).
+- [ ] Merge, then tag the merge commit `vX.Y.Z` and push the tag with git (**publishes immediately**). Do not create the release on the GitHub website first; the workflow creates it.
 - [ ] Confirm six installers and `SHA256SUMS.txt` are attached; verify one checksum.
 - [ ] Do not describe builds as signed or notarized (see [SIGNING.md](SIGNING.md)).

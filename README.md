@@ -99,7 +99,7 @@ python3 scripts/smoke-bundle.py
 npm run dist
 ```
 
-The workflow builds the backend and installers on platform-native runners, then uploads the output as artifacts. Push a matching version tag (for example `v0.0.4` with package version `0.0.4`) to publish the successful matrix's installers to GitHub Releases. Update the package version and lockfile before tagging.
+The workflow builds the backend and installers on platform-native runners, then uploads the output as artifacts. Push a matching version tag with git (for example `v0.1.0` with package version `0.1.0`) to publish the successful matrix's installers to GitHub Releases. Update the package version and lockfile before tagging.
 
 ## Support
 
